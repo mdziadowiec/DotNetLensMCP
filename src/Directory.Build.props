@@ -1,0 +1,25 @@
+<Project>
+  <!-- Shared by every project under src/. Kept out of the repo root on purpose: a root-level
+       file would also apply to tests/**/TestSolutions, which MSBuildWorkspace loads in tests. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>14.0</LangVersion>
+    <RoslynVersion>5.0.0</RoslynVersion>
+
+    <Authors>Maciej Dziadowiec</Authors>
+    <Copyright>Copyright (c) 2025-2026 Maciej Dziadowiec</Copyright>
+    <RepositoryUrl>https://github.com/mdziadowiec/DotNetLensMCP</RepositoryUrl>
+
+    <!-- Source Link and deterministic builds for supply chain trust -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0" PrivateAssets="All" />
+  </ItemGroup>
+</Project>
