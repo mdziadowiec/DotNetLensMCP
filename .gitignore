@@ -423,3 +423,6 @@ FodyWeavers.xsd
 
 # Local MCP configuration
 .mcp.json
+
+# Local agent handoff notes (not versioned)
+docs/handoffs/

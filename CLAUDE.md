@@ -1,0 +1,165 @@
+# DotNetLensMcp
+
+## Project Overview
+
+**DotNetLensMcp** is an MCP server providing **74 AI-optimized tools** for .NET semantic code analysis, navigation, refactoring, and code generation using Microsoft Roslyn. It is a fork of [sharplens-mcp](https://github.com/pzalutski-pixel/sharplens-mcp) extended with VB.NET support and ILSpy-backed decompilation tools ported from [roslyn-codelens-mcp](https://github.com/MarcelRoozekrans/roslyn-codelens-mcp). No upstream remote — this is a clean, detached fork; `origin` is this fork's own public GitHub repo.
+
+**Language support:**
+
+- Semantic/symbol-level tools (navigation, analysis, compound) — **C# and VB.NET**
+- Syntax-level tools (refactoring, code generation, code actions) — **C# only**; `.vb` files return a structured `VB_NOT_SUPPORTED` error, never crash
+
+**Tool categories (74 total):**
+
+| Category               | Count | VB.NET                                                 |
+| ---------------------- | ----- | ------------------------------------------------------ |
+| Navigation & Discovery | 17    | ✅                                                      |
+| Analysis               | 11    | ✅ (except `analyze_data_flow`, `analyze_control_flow`) |
+| Refactoring            | 15    | `rename_symbol` only                                   |
+| Code Generation        | 3     | ❌                                                      |
+| Compound               | 6     | ✅                                                      |
+| Discovery              | 2     | C# documents only (VB skipped silently)                |
+| Infrastructure         | 8     | ✅                                                      |
+| Quality Analysis       | 10    | 8 tools ✅; `find_naming_violations`, `find_god_objects` — C# only (VB projects skipped silently) |
+| Decompilation          | 2     | ✅ (metadata-only; project language irrelevant)          |
+
+**Source layout** (`src/`):
+
+| File / Folder                        | Responsibility                                                      |
+| ------------------------------------ | ------------------------------------------------------------------- |
+| `Directory.Build.props`              | Shared MSBuild properties for every `src/` project (`<Version>`, TFM, LangVersion, `RoslynVersion`, Source Link) |
+| `DotNetLens.Core/`                   | Library project: Roslyn workspace and all analysis code. No MCP types |
+| `DotNetLens.Mcp/`                    | Exe project: MCP front-end. Assembly/package/tool name stay `DotNetLensMcp` / `dotnetlens` |
+| `DotNetLens.Core/RoslynService.cs`   | Workspace core, language helpers, compilation cache, source-generator handling |
+| `DotNetLens.Core/RoslynService/Language/`        | C#/VB strategy-pattern implementations; language-specific helpers   |
+| `DotNetLens.Core/RoslynService/Navigation/`      | Symbol navigation — C#+VB                                           |
+| `DotNetLens.Core/RoslynService/Analysis/`        | Diagnostics, structure, organize/format                             |
+| `DotNetLens.Core/RoslynService/Refactoring/`     | Refactoring — C# only, guarded                                      |
+| `DotNetLens.Core/RoslynService/CodeActions/`     | Code actions — C# only, guarded                                     |
+| `DotNetLens.Core/RoslynService/CodeGeneration/`  | Code generation — C# only, guarded                                  |
+| `DotNetLens.Core/RoslynService/Compound/`        | Data/control-flow — C# only, guarded                                |
+| `DotNetLens.Core/RoslynService/TypeDiscovery/`   | Type/member queries — C#+VB                                         |
+| `DotNetLens.Core/RoslynService/Discovery/`       | Attributes, DI, reflection, packages, source generators             |
+| `DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
+| `DotNetLens.Core/RoslynService/Decompilation/`   | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
+| `DotNetLens.Mcp/McpServer.cs`        | MCP protocol loop and JSON-RPC handling                             |
+| `DotNetLens.Mcp/ToolCatalog.cs`      | Tool definitions and input schemas                                  |
+| `DotNetLens.Mcp/McpToolCallHandler.cs` | Tool routing and argument mapping                                   |
+| `DotNetLens.Core/ErrorCodes.cs`      | Structured error code constants                                     |
+
+---
+
+## After Every Change — Keep Docs in Sync
+
+After any code change, update both files before closing the session:
+
+- **`README.md`** — user-facing: tool count, language support table, tool category tables, architecture diagram, `VbNetToolSupportMatrix`
+- **`CLAUDE.md`** — agent-facing: Project Overview tool count and category table, Guarded Tools list
+
+What typically needs updating:
+
+| Change                    | README                                                    | CLAUDE.md                                   |
+| ------------------------- | --------------------------------------------------------- | ------------------------------------------- |
+| New tool added            | Tool count, category table, VB support matrix             | Project Overview tool count                 |
+| Tool gains VB.NET support | Language support table, category table, VB support matrix | Guarded Tools list (remove it)              |
+| Tool loses VB.NET support | Same                                                      | Guarded Tools list (add it)                 |
+| New source file           | Architecture / Project Structure table                    | Project Overview source layout              |
+| Version bump              | —                                                         | Publishing section (release notes guidance) |
+
+
+
+---
+
+## Architecture at a Glance
+
+| Layer                | File(s)                                       | Responsibility                                                       |
+| -------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
+| MCP tool dispatch    | `DotNetLens.Mcp/McpServer.cs`                 | Receives tool calls, routes to service, holds tool descriptions      |
+| Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
+| Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.csproj`, file watcher, incremental sync               |
+
+---
+
+## Guarded (VB.NET not supported) Tools
+
+These tools call `GetCSharpOnlyToolErrorAsync` and return `VB_NOT_SUPPORTED` for `.vb` files.
+Source of truth: grep for `GetCSharpOnlyToolErrorAsync` across `src/DotNetLens.Core/RoslynService/`.
+
+```
+extract_method            extract_variable          inline_variable
+organize_usings           encapsulate_field         change_signature
+extract_interface         add_null_checks           generate_equality_members
+generate_constructor      implement_missing_members get_missing_members
+get_code_actions_at_position                        apply_code_action_by_title
+get_code_fixes            apply_code_fix
+```
+
+Quality analysis tools that skip VB.NET projects silently (return empty results, no error):
+
+```
+find_naming_violations    find_god_objects
+```
+
+These must return a descriptive error, not crash or return misleading output.
+
+---
+
+## Publishing a New Version
+
+Version information lives in two files, one fact each:
+
+- `src/Directory.Build.props` — `<Version>`, the single product version. It stamps every `src/` assembly, so `roslyn_health_check` (DotNetLens.Core) and MCP `initialize` (DotNetLensMcp) agree
+- `src/DotNetLens.Mcp/DotNetLens.Mcp.csproj` — `<PackageReleaseNotes>`
+
+`origin` is the fork's public GitHub repo, but its workflows (`.github/workflows/`) run only on a GitHub release or a manual dispatch, and they still point to the old `src/DotNetLensMpc.csproj` path. Pushing does not publish anything. Publish manually.
+
+### Steps
+
+**1. Bump version and add release notes**
+
+Increment `<Version>` in `src/Directory.Build.props`, then prepend a new entry to `<PackageReleaseNotes>` in `src/DotNetLens.Mcp/DotNetLens.Mcp.csproj`.
+
+Version guidance: minor bump (x.Y.0) for new features, patch (x.y.Z) for fixes.
+
+**2. Build**
+
+```powershell
+dotnet build --configuration Release
+```
+
+**3. Run tests**
+
+The test project requires `BuildHost-netcore` files in its output directory. The
+`CopyBuildHostAfterBuild` target in `tests/DotNetLensMcp.Tests/DotNetLensMcp.Tests.csproj`
+handles this automatically on a full build. If tests fail with
+_"The build host could not be found"_, force a rebuild of the test project:
+
+```powershell
+dotnet build tests/DotNetLensMcp.Tests/DotNetLensMcp.Tests.csproj --configuration Release --no-incremental
+```
+
+Then run:
+
+```powershell
+dotnet test --configuration Release --no-build
+```
+
+All  tests should pass.
+
+**4. Pack**
+
+```powershell
+dotnet pack src/DotNetLens.Mcp/DotNetLens.Mcp.csproj --configuration Release --no-build --output ./artifacts
+```
+
+Produces `artifacts/DotNetLensMcp.<version>.nupkg` and `.snupkg`.
+
+**5. Push to NuGet.org (optional, ask user)**
+
+```powershell
+dotnet nuget push artifacts/DotNetLensMcp.<version>.nupkg `
+    --api-key <NUGET_API_KEY> `
+    --source https://api.nuget.org/v3/index.json
+```
+
+---
