@@ -24,7 +24,7 @@ internal sealed class LspHandlers
     private readonly RoslynService _service;
     private readonly string? _solutionPath;
     private JsonRpc? _rpc;
-    private string? _workspaceRoot;
+    private string? _rootPath;
     private SolutionState _state;
 
     public LspHandlers(LspServerOptions options)
@@ -58,6 +58,11 @@ internal sealed class LspHandlers
 
     public bool OwnsService { get; }
 
+    /// <summary>
+    /// The background solution load, or <see langword="null"/> when none was started.
+    /// </summary>
+    public Task? LoadTask { get; private set; }
+
     public RoslynService Service => _service;
 
     public void Attach(JsonRpc rpc) => _rpc = rpc;
@@ -67,7 +72,7 @@ internal sealed class LspHandlers
     [JsonRpcMethod("initialize", UseSingleObjectParameterDeserialization = true)]
     public InitializeResult Initialize(JsonElement @params)
     {
-        _workspaceRoot = WorkspaceRootOf(@params);
+        _rootPath = WorkspaceRootOf(@params);
         return new InitializeResult(
             new ServerCapabilities(
                 new TextDocumentSyncOptions(OpenClose: true, Change: 1, Save: new SaveOptions(IncludeText: true)),
@@ -82,11 +87,21 @@ internal sealed class LspHandlers
         if (_state != SolutionState.NotStarted)
             return Task.CompletedTask;
 
-        var solution = SolutionLocator.Find(
-            _solutionPath, Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH"), _workspaceRoot);
+        string? solution;
+        try
+        {
+            solution = SolutionLocator.Find(
+                _solutionPath, Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH"), _rootPath);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[{ServerName}] Solution discovery failed: {ex.Message}");
+            solution = null;
+        }
+
         if (solution is null)
         {
-            Console.Error.WriteLine($"[{ServerName}] No solution found (workspace root: {_workspaceRoot ?? "<none>"}).");
+            Console.Error.WriteLine($"[{ServerName}] No solution found (workspace root: {_rootPath ?? "<none>"}).");
             _state = SolutionState.None;
             _solutionLoaded.TrySetResult();
             return Task.CompletedTask;
@@ -94,7 +109,7 @@ internal sealed class LspHandlers
 
         // The load runs off the queue so requests keep being answered (with empty results) meanwhile.
         _state = SolutionState.Loading;
-        _ = Task.Run(() => LoadSolutionAsync(solution));
+        LoadTask = Task.Run(() => LoadInBackgroundAsync(solution));
         return Task.CompletedTask;
     });
 
@@ -193,28 +208,38 @@ internal sealed class LspHandlers
         return ranges.Select(ToLocation).ToArray();
     });
 
-    private async Task LoadSolutionAsync(string solutionPath)
+    private async Task LoadInBackgroundAsync(string solutionPath)
     {
         try
         {
-            Console.Error.WriteLine($"[{ServerName}] Loading {solutionPath}");
-            await _service.LoadSolutionAsync(solutionPath);
+            try
+            {
+                Console.Error.WriteLine($"[{ServerName}] Loading {solutionPath}");
+                await _service.LoadSolutionAsync(solutionPath);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[{ServerName}] Solution load failed: {ex}");
+            }
+
+            // Back on the queue: switch state, replay the text of documents opened during the load,
+            // then publish their diagnostics. The queue rejects the step once the server is stopping.
+            await _queue.EnqueueAsync(async () =>
+            {
+                _state = _service.IsSolutionLoaded ? SolutionState.Loaded : SolutionState.None;
+                foreach (var document in _documents.All.ToList())
+                    await ApplyTextAsync(document.Path, document.Text);
+                await PublishOpenDocumentsAsync();
+            });
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[{ServerName}] Solution load failed: {ex}");
+            Console.Error.WriteLine($"[{ServerName}] Post-load step skipped: {ex.Message}");
         }
-
-        // Back on the queue: switch state, replay the text of documents opened during the load,
-        // then publish their diagnostics.
-        await _queue.EnqueueAsync(async () =>
+        finally
         {
-            _state = _service.IsSolutionLoaded ? SolutionState.Loaded : SolutionState.None;
-            foreach (var document in _documents.All.ToList())
-                await ApplyTextAsync(document.Path, document.Text);
-            await PublishOpenDocumentsAsync();
-        });
-        _solutionLoaded.TrySetResult();
+            _solutionLoaded.TrySetResult();
+        }
     }
 
     private Task ApplyTextAsync(string path, string text) =>

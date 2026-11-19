@@ -68,9 +68,13 @@ public sealed class LspServer : IAsyncDisposable
         _handlers.Stop();
         if (_handlers.OwnsService)
         {
-            // Let an in-flight background load finish before tearing the workspace down.
-            await Task.WhenAny(_handlers.SolutionLoaded, Task.Delay(TimeSpan.FromSeconds(30)));
-            _handlers.Service.Dispose();
+            // Never block exit on a load in progress (it can take minutes), and never dispose the
+            // workspace under it: dispose once the load has finished instead.
+            var service = _handlers.Service;
+            if (_handlers.LoadTask is { IsCompleted: false } load)
+                _ = load.ContinueWith(_ => service.Dispose(), TaskScheduler.Default);
+            else
+                service.Dispose();
         }
 
         _disposeCts.Dispose();
