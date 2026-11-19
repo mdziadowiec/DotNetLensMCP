@@ -310,9 +310,9 @@ Microsoft.CodeAnalysis (Roslyn)
 
 | File / Folder | Purpose |
 |--------------|---------|
-| `src/Directory.Build.props` | Shared MSBuild properties for the `src/` projects (TFM, language version, Roslyn version, Source Link) |
+| `src/Directory.Build.props` | Shared MSBuild properties for the `src/` projects (product `<Version>`, TFM, language version, Roslyn version, Source Link) |
 | `src/DotNetLens.Core/` | Library: Roslyn workspace and all analysis code (`DotNetLens.Core.csproj`) |
-| `src/DotNetLens.Mcp/` | Executable: MCP front-end; builds `DotNetLensMcp.dll` and the `dotnetlens` tool (`DotNetLens.Mcp.csproj`, holds `<Version>`) |
+| `src/DotNetLens.Mcp/` | Executable: MCP front-end; builds `DotNetLensMcp.dll` and the `dotnetlens` tool (`DotNetLens.Mcp.csproj`, holds the release notes) |
 | `src/DotNetLens.Core/RoslynService.cs` | Core workspace service, language helpers, compilation cache, source-generator handling |
 | `src/DotNetLens.Core/RoslynService/Language/` | C#/VB strategy-pattern implementations; language-specific helpers |
 | `src/DotNetLens.Core/RoslynService/Navigation/` | Symbol navigation tools (C#+VB) |

@@ -23,6 +23,19 @@ public class InfrastructureTests : RoslynServiceTestBase
     }
 
     [Fact]
+    public async Task GetHealthCheck_ServerVersion_MatchesMcpServerVersion()
+    {
+        // health_check and the MCP initialize response must report the same version,
+        // even though RoslynService and McpServer live in different assemblies.
+        var mcpVersion = typeof(McpServer).Assembly.GetName().Version!.ToString(3);
+
+        var result = await Service.GetHealthCheckAsync();
+
+        var json = JObject.FromObject(result);
+        json["serverVersion"]?.Value<string>().Should().Be(mcpVersion);
+    }
+
+    [Fact]
     public async Task LoadSolution_WithValidPath_Succeeds()
     {
         // Already loaded in InitializeAsync, but we can verify the result

@@ -8,6 +8,11 @@
     <LangVersion>14.0</LangVersion>
     <RoslynVersion>5.0.0</RoslynVersion>
 
+    <!-- The one product version. Stamps every src/ assembly, so health_check (DotNetLens.Core)
+         and MCP initialize (DotNetLensMcp) report the same number. Release notes stay in
+         DotNetLens.Mcp.csproj, the packed project. -->
+    <Version>1.0.4</Version>
+
     <Authors>Maciej Dziadowiec</Authors>
     <Copyright>Copyright (c) 2025-2026 Maciej Dziadowiec</Copyright>
     <RepositoryUrl>https://github.com/mdziadowiec/DotNetLensMCP</RepositoryUrl>

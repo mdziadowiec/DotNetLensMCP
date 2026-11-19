@@ -6,7 +6,6 @@
     <RollForward>LatestMajor</RollForward>
 
     <!-- Package metadata -->
-    <Version>1.0.4</Version>
     <Description>DotNetLensMcp MCP server providing AI-optimized tools for .NET C# and VB.NET semantic code analysis using Roslyn.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/mdziadowiec/DotNetLensMCP</PackageProjectUrl>
