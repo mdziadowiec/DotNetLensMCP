@@ -38,11 +38,13 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     [Fact]
     public async Task FindAttributeUsages_WithProjectFilter_FiltersResults()
     {
-        var result = await Service.FindAttributeUsagesAsync("JsonConverter", projectName: "DotNetLensMcp");
+        // JsonConverter is used in RequestId.cs, which lives in the Mcp project
+        var result = await Service.FindAttributeUsagesAsync("JsonConverter", projectName: "DotNetLens.Mcp");
         AssertSuccess(result);
         var data = GetData(result);
         var usages = data["usages"] as JArray;
         usages.Should().NotBeNull();
+        usages!.Count.Should().BeGreaterThan(0);
     }
 
     #endregion
@@ -63,7 +65,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     [Fact]
     public async Task GetDiRegistrations_ReturnsSuccessResponse()
     {
-        var result = await Service.GetDiRegistrationsAsync(projectName: "DotNetLensMcp");
+        var result = await Service.GetDiRegistrationsAsync(projectName: "DotNetLens.Core");
         AssertSuccess(result);
     }
 
@@ -83,7 +85,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     [Fact]
     public async Task FindReflectionUsage_WithProjectFilter_FiltersResults()
     {
-        var result = await Service.FindReflectionUsageAsync(projectName: "DotNetLensMcp");
+        var result = await Service.FindReflectionUsageAsync(projectName: "DotNetLens.Core");
         AssertSuccess(result);
     }
 
@@ -134,7 +136,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         projects.Should().NotBeNull();
         projects!.Count.Should().BeGreaterThan(0);
 
-        var mainProject = projects!.FirstOrDefault(p => p["projectName"]?.Value<string>() == "DotNetLensMcp");
+        var mainProject = projects!.FirstOrDefault(p => p["projectName"]?.Value<string>() == "DotNetLens.Mcp");
         mainProject.Should().NotBeNull();
         var packages = mainProject!["packages"] as JArray;
         packages.Should().NotBeNull();
@@ -144,18 +146,18 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     [Fact]
     public async Task GetNuGetDependencies_WithProjectFilter_FiltersResults()
     {
-        var result = await Service.GetNuGetDependenciesAsync(projectName: "DotNetLensMcp");
+        var result = await Service.GetNuGetDependenciesAsync(projectName: "DotNetLens.Core");
         AssertSuccess(result);
         var data = GetData(result);
         var projects = data["projects"] as JArray;
         projects!.Count.Should().Be(1);
-        projects![0]["projectName"]?.Value<string>().Should().Be("DotNetLensMcp");
+        projects![0]["projectName"]?.Value<string>().Should().Be("DotNetLens.Core");
     }
 
     [Fact]
     public async Task GetNuGetDependencies_IncludesVersion()
     {
-        var result = await Service.GetNuGetDependenciesAsync(projectName: "DotNetLensMcp");
+        var result = await Service.GetNuGetDependenciesAsync(projectName: "DotNetLens.Core");
         AssertSuccess(result);
         var data = GetData(result);
         var packages = (data["projects"] as JArray)?[0]?["packages"] as JArray;
@@ -179,7 +181,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     [Fact]
     public async Task GetSourceGenerators_WithProjectFilter_FiltersResults()
     {
-        var result = await Service.GetSourceGeneratorsAsync(projectName: "DotNetLensMcp");
+        var result = await Service.GetSourceGeneratorsAsync(projectName: "DotNetLens.Core");
         AssertSuccess(result);
     }
 
@@ -190,7 +192,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     [Fact]
     public async Task GetGeneratedCode_WithNonExistentFile_ReturnsError()
     {
-        var result = await Service.GetGeneratedCodeAsync("DotNetLensMcp", "NonExistentFile.g.cs");
+        var result = await Service.GetGeneratedCodeAsync("DotNetLens.Core", "NonExistentFile.g.cs");
         var json = JObject.FromObject(result);
         json["success"]?.Value<bool>().Should().BeFalse();
     }

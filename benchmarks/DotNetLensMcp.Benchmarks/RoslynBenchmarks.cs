@@ -40,7 +40,7 @@ public class RoslynBenchmarks
         await _service.LoadSolutionAsync(SolutionPath);
 
         var solutionDir = Path.GetDirectoryName(SolutionPath)!;
-        _roslynServicePath = Path.Combine(solutionDir, "src", "RoslynService.cs");
+        _roslynServicePath = Path.Combine(solutionDir, "src", "DotNetLens.Core", "RoslynService.cs");
 
         // Locate CreateSuccessResponse for callers/references benchmarks
         var lines = File.ReadAllLines(_roslynServicePath);

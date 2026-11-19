@@ -61,10 +61,13 @@ public class InfrastructureTests : RoslynServiceTestBase
         projects.Should().NotBeNull();
         projects!.Count.Should().BeGreaterOrEqualTo(1);
 
-        // Check first project has expected properties
-        var firstProject = projects[0];
-        firstProject["name"]?.Value<string>().Should().Be("DotNetLensMcp");
-        firstProject["language"]?.Value<string>().Should().Be("C#");
+        // Project order is not part of the contract; check the two src projects by name
+        foreach (var name in new[] { "DotNetLens.Core", "DotNetLens.Mcp" })
+        {
+            var project = projects.FirstOrDefault(p => p["name"]?.Value<string>() == name);
+            project.Should().NotBeNull($"project {name} should be in the solution");
+            project!["language"]?.Value<string>().Should().Be("C#");
+        }
     }
 
     [Fact]
@@ -153,7 +156,7 @@ public class InfrastructureTests : RoslynServiceTestBase
     public async Task SyncDocuments_WithSpecificFile_SyncsOnlyThatFile()
     {
         // Act - sync a specific file
-        var result = await Service.SyncDocumentsAsync(new List<string> { "src/RoslynService.cs" });
+        var result = await Service.SyncDocumentsAsync(new List<string> { "src/DotNetLens.Core/RoslynService.cs" });
 
         // Assert
         AssertSuccess(result);

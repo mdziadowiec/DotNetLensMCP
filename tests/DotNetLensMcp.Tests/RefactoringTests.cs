@@ -197,7 +197,7 @@ public class RefactoringTests : RoslynServiceTestBase
     public async Task OrganizeUsingsBatch_ProcessesProject()
     {
         var result = await Service.OrganizeUsingsBatchAsync(
-            projectName: "DotNetLensMcp",
+            projectName: "DotNetLens.Core",
             filePattern: null,
             preview: true);
 
@@ -211,7 +211,7 @@ public class RefactoringTests : RoslynServiceTestBase
     public async Task FormatDocumentBatch_FormatsProject()
     {
         var result = await Service.FormatDocumentBatchAsync(
-            projectName: "DotNetLensMcp",
+            projectName: "DotNetLens.Core",
             preview: true);
 
         AssertSuccess(result);

@@ -24,7 +24,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\DotNetLensMcp.csproj" />
+    <ProjectReference Include="..\..\src\DotNetLens.Core\DotNetLens.Core.csproj" />
+    <ProjectReference Include="..\..\src\DotNetLens.Mcp\DotNetLens.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>

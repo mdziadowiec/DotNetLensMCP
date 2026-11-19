@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <IsPackable>false</IsPackable>
+    <Description>Roslyn workspace and analysis core shared by the DotNetLens front-ends.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Remove="$(NuGetPackageRoot)microsoft.codeanalysis.workspaces.msbuild\$(RoslynVersion)\contentFiles\**\*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DotNetLensMcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Build.Framework" Version="17.11.31" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic.Workspaces" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Features" Version="$(RoslynVersion)" />
+    <PackageReference Include="ICSharpCode.Decompiler" Version="10.0.1.8346" />
+  </ItemGroup>
+</Project>

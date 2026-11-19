@@ -30,8 +30,8 @@ public abstract class RoslynServiceTestBase : IAsyncLifetime
             throw new InvalidOperationException("Could not find DotNetLensMcp.sln");
 
         SolutionPath = Path.Combine(solutionDir, "DotNetLensMcp.sln");
-        RoslynServicePath = Path.Combine(solutionDir, "src", "RoslynService.cs");
-        McpServerPath = Path.Combine(solutionDir, "src", "McpServer.cs");
+        RoslynServicePath = Path.Combine(solutionDir, "src", "DotNetLens.Core", "RoslynService.cs");
+        McpServerPath = Path.Combine(solutionDir, "src", "DotNetLens.Mcp", "McpServer.cs");
 
         Service = new RoslynService();
         var result = await Service.LoadSolutionAsync(SolutionPath);

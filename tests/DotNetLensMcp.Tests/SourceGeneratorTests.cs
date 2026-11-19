@@ -17,7 +17,7 @@ namespace DotNetLensMcp.Tests;
 public class SourceGeneratorTests : RoslynServiceTestBase
 {
     private const string TestProjectName = "DotNetLensMcp.Tests";
-    private const string MainProjectName = "DotNetLensMcp";
+    private const string MainProjectName = "DotNetLens.Core";
     private const string ConsumerFileName = "SourceGeneratorFixture.cs";
 
     private string GetConsumerFilePath()
@@ -147,7 +147,7 @@ public class SourceGeneratorTests : RoslynServiceTestBase
     [Fact]
     public async Task GetProjectCompilationAsync_ProjectWithoutGenerators_ReturnsBaseCompilation()
     {
-        // The main DotNetLensMcp project has no source generators.
+        // The DotNetLens.Core project has no source generators.
         // Verify helper doesn't fail and returns a valid compilation.
         var compilation = await Service.GetProjectCompilationAsync(GetMainProject());
         compilation.Should().NotBeNull();

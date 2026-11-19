@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <AssemblyName>DotNetLensMcp</AssemblyName>
+    <PackageId>DotNetLensMcp</PackageId>
     <RollForward>LatestMajor</RollForward>
 
     <!-- Package metadata -->
@@ -34,13 +36,11 @@ v1.0.0: Initial public release. 74 AI-optimized Roslyn tools for .NET semantic c
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Build.Framework" Version="17.11.31" ExcludeAssets="runtime" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="$(RoslynVersion)" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="$(RoslynVersion)" />
-    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic.Workspaces" Version="$(RoslynVersion)" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Features" Version="$(RoslynVersion)" />
     <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
-    <PackageReference Include="ICSharpCode.Decompiler" Version="10.0.1.8346" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DotNetLens.Core\DotNetLens.Core.csproj" />
   </ItemGroup>
 
   <Target Name="CopyBuildHostAfterPublish" AfterTargets="Publish">
@@ -52,6 +52,6 @@ v1.0.0: Initial public release. 74 AI-optimized Roslyn tools for .NET semantic c
   </Target>
 
   <ItemGroup>
-    <None Include="../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

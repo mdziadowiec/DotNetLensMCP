@@ -95,7 +95,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
         projects!.Count.Should().BeGreaterThan(0);
 
         var projectNames = projects.Select(p => p["project"]?.Value<string>() ?? "").ToList();
-        projectNames.Should().Contain(n => n.Contains("DotNetLensMcp"));
+        projectNames.Should().Contain(n => n.Contains("DotNetLens.Core"));
     }
 
     [Fact]
@@ -117,14 +117,14 @@ public class QualityAnalysisTests : RoslynServiceTestBase
     [Fact]
     public async Task GetPublicApiSurface_ProjectFilter_LimitsToOneProject()
     {
-        var result = await Service.GetPublicApiSurfaceAsync(projectFilter: "DotNetLensMcp");
+        var result = await Service.GetPublicApiSurfaceAsync(projectFilter: "DotNetLens.Core");
 
         AssertSuccess(result);
         var data = GetData(result);
         var projects = data["projects"] as JArray;
         projects.Should().NotBeNull();
         foreach (var project in projects!)
-            project["project"]?.Value<string>().Should().Contain("DotNetLensMcp");
+            project["project"]?.Value<string>().Should().Contain("DotNetLens.Core");
     }
 
     #endregion

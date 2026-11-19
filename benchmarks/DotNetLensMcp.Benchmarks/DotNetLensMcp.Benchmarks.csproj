@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\DotNetLensMcp.csproj" />
+    <ProjectReference Include="..\..\src\DotNetLens.Mcp\DotNetLens.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>
