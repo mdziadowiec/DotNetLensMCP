@@ -12,6 +12,24 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
     <PackageReference Include="StreamJsonRpc" Version="2.26.150" />
+    <!-- MessagePack (via StreamJsonRpc) depends on this MSBuild assembly. Microsoft.Build.Locator requires
+         MSBuild assemblies to load from the SDK, not from bin/ (MSBL001). -->
+    <PackageReference Include="Microsoft.NET.StringTools" Version="17.6.3" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DotNetLens.Core\DotNetLens.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The dev plugin runs this server from bin/, so MSBuildWorkspace needs its build host there. -->
+  <Target Name="CopyBuildHostAfterBuild" AfterTargets="Build">
+    <ItemGroup>
+      <_BuildHostFiles Include="$(NuGetPackageRoot)microsoft.codeanalysis.workspaces.msbuild\$(RoslynVersion)\contentFiles\any\any\BuildHost-netcore\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_BuildHostFiles)"
+          DestinationFiles="@(_BuildHostFiles->'$(OutputPath)BuildHost-netcore\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

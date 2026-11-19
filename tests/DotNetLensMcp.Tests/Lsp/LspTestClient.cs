@@ -37,8 +37,13 @@ internal sealed class LspTestClient : IAsyncDisposable
         return new LspTestClient(server, clientStream);
     }
 
-    public Task<JsonElement> InitializeAsync(string rootUri) =>
-        RequestAsync("initialize", new { processId = (int?)null, rootUri, capabilities = new { } });
+    /// <summary>Sends <c>initialize</c> and then <c>initialized</c>, as a real client does.</summary>
+    public async Task<JsonElement> InitializeAsync(string rootUri)
+    {
+        var result = await RequestAsync("initialize", new { processId = (int?)null, rootUri, capabilities = new { } });
+        await NotifyAsync("initialized", new { });
+        return result;
+    }
 
     public Task NotifyAsync(string method, object @params) =>
         _rpc.NotifyWithParameterObjectAsync(method, @params);

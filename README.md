@@ -313,6 +313,7 @@ Microsoft.CodeAnalysis (Roslyn)
 | `src/Directory.Build.props` | Shared MSBuild properties for the `src/` projects (product `<Version>`, TFM, language version, Roslyn version, Source Link) |
 | `src/DotNetLens.Core/` | Library: Roslyn workspace and all analysis code (`DotNetLens.Core.csproj`) |
 | `src/DotNetLens.Mcp/` | Executable: MCP front-end; builds `DotNetLensMcp.dll` and the `dotnetlens` tool (`DotNetLens.Mcp.csproj`, holds the release notes) |
+| `src/DotNetLens.Lsp/` | Executable (experimental, not packed or published): LSP stdio front-end that serves C#/VB diagnostics, go-to-definition and find-references from the same Roslyn workspace; builds `DotNetLensLsp.dll`. Not part of the 74 MCP tools |
 | `src/DotNetLens.Core/RoslynService.cs` | Core workspace service, language helpers, compilation cache, source-generator handling |
 | `src/DotNetLens.Core/RoslynService/Language/` | C#/VB strategy-pattern implementations; language-specific helpers |
 | `src/DotNetLens.Core/RoslynService/Navigation/` | Symbol navigation tools (C#+VB) |
@@ -325,9 +326,12 @@ Microsoft.CodeAnalysis (Roslyn)
 | `src/DotNetLens.Core/RoslynService/Discovery/` | Discovery tools for attributes, DI, reflection, packages, and source generators |
 | `src/DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
 | `src/DotNetLens.Core/RoslynService/Decompilation/` | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
+| `src/DotNetLens.Core/RoslynService/Editor/` | Typed, protocol-neutral editor API used by the LSP front-end (set document text, diagnostics, definitions, references) |
+| `src/DotNetLens.Core/FileUri.cs`, `SolutionLocator.cs` | `file:` URI ↔ path conversion; deterministic solution discovery for front-ends |
 | `src/DotNetLens.Mcp/McpServer.cs` | MCP protocol loop and JSON-RPC handling |
 | `src/DotNetLens.Mcp/ToolCatalog.cs` | MCP tool definitions and input schemas |
 | `src/DotNetLens.Mcp/McpToolCallHandler.cs` | Tool routing and argument mapping |
+| `tools/lsp-probe/Invoke-LspProbe.ps1` | Runs a headless Claude Code session with the LSP server as a dev plugin and keeps the wire log and transcripts |
 | `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`) |
 
 ### Adding New Tools

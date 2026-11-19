@@ -1,0 +1,287 @@
+using System.Text.Json;
+using DotNetLensLsp;
+using FluentAssertions;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace DotNetLensMcp.Tests.Lsp;
+
+/// <summary>
+/// Loads MixedSample once for <see cref="LspRoslynTests"/>; each test shares the loaded service.
+/// </summary>
+public sealed class MixedSampleServiceFixture : IAsyncLifetime
+{
+    public RoslynService Service { get; } = new();
+
+    public async Task InitializeAsync()
+    {
+        var result = JObject.FromObject(await Service.LoadSolutionAsync(MixedSamplePaths.SolutionPath));
+        result["success"]?.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
+    }
+
+    public Task DisposeAsync()
+    {
+        Service.Dispose();
+        return Task.CompletedTask;
+    }
+}
+
+[Collection("MixedSample")]
+public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
+    private readonly MixedSampleServiceFixture _fixture;
+    private readonly string _diskText;
+    private readonly string[] _lines;
+    private readonly string _uri;
+
+    public LspRoslynTests(MixedSampleServiceFixture fixture)
+    {
+        _fixture = fixture;
+        _diskText = File.ReadAllText(MixedSamplePaths.TestServiceVb);
+        _lines = _diskText.ReplaceLineEndings("\n").Split('\n');
+        _uri = ClientStyleUri(MixedSamplePaths.TestServiceVb);
+    }
+
+    private string BrokenText => _diskText.Replace("Return _value", "Return _valu");
+
+    [Fact]
+    public async Task DidOpen_ClientStyleUri_PublishesSameUriString()
+    {
+        await using var client = await StartAsync();
+        try
+        {
+            await OpenAsync(client, BrokenText);
+
+            var published = await client.NextDiagnosticsAsync(_uri, Wait);
+
+            published.GetProperty("uri").GetString().Should().Be(_uri);
+            var diagnostics = published.GetProperty("diagnostics");
+            diagnostics.GetArrayLength().Should().Be(1);
+            diagnostics[0].GetProperty("code").GetString().Should().Be("BC30451");
+            diagnostics[0].GetProperty("severity").GetInt32().Should().Be(1);
+        }
+        finally
+        {
+            await CloseAsync(client);
+        }
+    }
+
+    [Fact]
+    public async Task DidChange_FixingError_PublishesEmptyDiagnostics()
+    {
+        await using var client = await StartAsync();
+        try
+        {
+            await OpenAsync(client, BrokenText);
+            (await client.NextDiagnosticsAsync(_uri, Wait)).GetProperty("diagnostics").GetArrayLength().Should().Be(1);
+
+            await ChangeAsync(client, version: 2, new { text = _diskText });
+
+            (await client.NextDiagnosticsAsync(_uri, Wait)).GetProperty("diagnostics").GetArrayLength().Should().Be(0);
+        }
+        finally
+        {
+            await CloseAsync(client);
+        }
+    }
+
+    [Fact]
+    public async Task DidChange_RangedEvent_AppliesEditToStoredText()
+    {
+        await using var client = await StartAsync();
+        try
+        {
+            await OpenAsync(client, _diskText);
+            await client.NextDiagnosticsAsync(_uri, Wait);
+            var line = LineOf("Return _value");
+            var start = _lines[line].IndexOf("_value", StringComparison.Ordinal);
+
+            await ChangeAsync(client, version: 2, new
+            {
+                range = new { start = new { line, character = start }, end = new { line, character = start + 6 } },
+                text = "_valu",
+            });
+
+            var diagnostics = (await client.NextDiagnosticsAsync(_uri, Wait)).GetProperty("diagnostics");
+            diagnostics.GetArrayLength().Should().Be(1);
+            diagnostics[0].GetProperty("code").GetString().Should().Be("BC30451");
+            diagnostics[0].GetProperty("range").GetProperty("start").GetProperty("line").GetInt32().Should().Be(line);
+        }
+        finally
+        {
+            await CloseAsync(client);
+        }
+    }
+
+    [Fact]
+    public async Task DidChangeThenDefinition_NotAwaited_AnswersFromNewText()
+    {
+        await using var client = await StartAsync();
+        try
+        {
+            await OpenAsync(client, _diskText);
+            await client.NextDiagnosticsAsync(_uri, Wait);
+            var usageLine = LineOf("Console.WriteLine(_value)");
+            var character = _lines[usageLine].IndexOf("_value", StringComparison.Ordinal);
+
+            var change = ChangeAsync(client, version: 2, new { text = "\n" + _diskText });
+            var definition = client.RequestAsync("textDocument/definition", new
+            {
+                textDocument = new { uri = _uri },
+                position = new { line = usageLine + 1, character },
+            });
+            await change;
+
+            var locations = await definition;
+            locations.GetArrayLength().Should().Be(1);
+            locations[0].GetProperty("range").GetProperty("start").GetProperty("line").GetInt32()
+                .Should().Be(LineOf("Private _value As Integer") + 1);
+        }
+        finally
+        {
+            await CloseAsync(client);
+        }
+    }
+
+    [Fact]
+    public async Task Definition_OnFieldUsage_ReturnsLocationInSameFile()
+    {
+        await using var client = await StartAsync();
+        try
+        {
+            await OpenAsync(client, _diskText);
+            var usageLine = LineOf("Console.WriteLine(_value)");
+
+            var locations = await client.RequestAsync("textDocument/definition", new
+            {
+                textDocument = new { uri = _uri },
+                position = new { line = usageLine, character = _lines[usageLine].IndexOf("_value", StringComparison.Ordinal) },
+            });
+
+            locations.GetArrayLength().Should().Be(1);
+            FileUri.ToLocalPath(locations[0].GetProperty("uri").GetString()!)
+                .Should().BeEquivalentTo(MixedSamplePaths.TestServiceVb);
+            locations[0].GetProperty("range").GetProperty("start").GetProperty("line").GetInt32()
+                .Should().Be(LineOf("Private _value As Integer"));
+        }
+        finally
+        {
+            await CloseAsync(client);
+        }
+    }
+
+    [Fact]
+    public async Task References_IncludeDeclarationFalse_ReturnsThree()
+    {
+        await using var client = await StartAsync();
+        try
+        {
+            await OpenAsync(client, _diskText);
+            var declarationLine = LineOf("Private _value As Integer");
+
+            var locations = await client.RequestAsync("textDocument/references", new
+            {
+                textDocument = new { uri = _uri },
+                position = new { line = declarationLine, character = _lines[declarationLine].IndexOf("_value", StringComparison.Ordinal) },
+                context = new { includeDeclaration = false },
+            });
+
+            locations.GetArrayLength().Should().Be(3);
+        }
+        finally
+        {
+            await CloseAsync(client);
+        }
+    }
+
+    [Fact]
+    public async Task Definition_FileNotInSolution_ReturnsEmptyArray()
+    {
+        await using var client = await StartAsync();
+
+        var locations = await client.RequestAsync("textDocument/definition", new
+        {
+            textDocument = new { uri = ClientStyleUri(Path.Combine(Path.GetTempPath(), "NotInSolution.vb")) },
+            position = new { line = 0, character = 0 },
+        });
+
+        locations.ValueKind.Should().Be(JsonValueKind.Array);
+        locations.GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DidClose_AfterBrokenEdit_RestoresDiskTextAndClears()
+    {
+        await using var client = await StartAsync();
+        await OpenAsync(client, BrokenText);
+        (await client.NextDiagnosticsAsync(_uri, Wait)).GetProperty("diagnostics").GetArrayLength().Should().Be(1);
+
+        await CloseAsync(client);
+
+        (await client.NextDiagnosticsAsync(_uri, Wait)).GetProperty("diagnostics").GetArrayLength().Should().Be(0);
+        (await _fixture.Service.GetDocumentDiagnosticsAsync(MixedSamplePaths.TestServiceVb)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DidOpen_BeforeLoad_PublishesAfterLoad()
+    {
+        await using var client = LspTestClient.Start(new LspServerOptions(SolutionPath: MixedSamplePaths.SolutionPath));
+
+        await client.InitializeAsync(ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!));
+        client.Server.SolutionLoaded.IsCompleted.Should().BeFalse("initialize must not wait for the solution load");
+
+        await OpenAsync(client, BrokenText);
+        var early = await client.RequestAsync("textDocument/definition", new
+        {
+            textDocument = new { uri = _uri },
+            position = new { line = 0, character = 0 },
+        });
+        client.Server.SolutionLoaded.IsCompleted.Should().BeFalse("the load takes seconds; this request must not wait for it");
+        early.GetArrayLength().Should().Be(0);
+
+        await client.Server.SolutionLoaded.WaitAsync(TimeSpan.FromMinutes(2));
+
+        var published = await client.NextDiagnosticsAsync(_uri, Wait);
+        published.GetProperty("diagnostics").EnumerateArray()
+            .Select(d => d.GetProperty("code").GetString())
+            .Should().Contain("BC30451");
+    }
+
+    private Task<LspTestClient> StartAsync() => StartWithServiceAsync(_fixture.Service);
+
+    private static async Task<LspTestClient> StartWithServiceAsync(RoslynService service)
+    {
+        var client = LspTestClient.Start(new LspServerOptions(Service: service));
+        await client.InitializeAsync(ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!));
+        return client;
+    }
+
+    private Task OpenAsync(LspTestClient client, string text) =>
+        client.NotifyAsync("textDocument/didOpen", new
+        {
+            textDocument = new { uri = _uri, languageId = "vb", version = 1, text },
+        });
+
+    private Task ChangeAsync(LspTestClient client, int version, object change) =>
+        client.NotifyAsync("textDocument/didChange", new
+        {
+            textDocument = new { uri = _uri, version },
+            contentChanges = new[] { change },
+        });
+
+    private Task CloseAsync(LspTestClient client) =>
+        client.NotifyAsync("textDocument/didClose", new { textDocument = new { uri = _uri } });
+
+    private int LineOf(string text) =>
+        Array.FindIndex(_lines, l => l.Contains(text, StringComparison.Ordinal));
+
+    /// <summary>Spells a path the way VS Code-style clients do: <c>file:///d%3A/dir/file.vb</c>.</summary>
+    private static string ClientStyleUri(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var rest = string.Join('/', full[2..].Split(Path.DirectorySeparatorChar).Select(Uri.EscapeDataString));
+        return $"file:///{char.ToLowerInvariant(full[0])}%3A{rest}";
+    }
+}

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DotNetLensMcp;
 using Nerdbank.Streams;
 using StreamJsonRpc;
 
@@ -9,7 +10,14 @@ namespace DotNetLensLsp;
 /// Options for <see cref="LspServer"/>.
 /// </summary>
 /// <param name="LogPath">File that receives every message in both directions; <see langword="null"/> disables the log.</param>
-public sealed record LspServerOptions(string? LogPath = null);
+/// <param name="SolutionPath">
+/// Solution file or directory to load. When <see langword="null"/>, <c>DOTNET_SOLUTION_PATH</c> and then the
+/// client's workspace folder are used (see <see cref="SolutionLocator"/>).
+/// </param>
+/// <param name="Service">
+/// An already-loaded workspace to serve instead of loading one. The server does not dispose it.
+/// </param>
+public sealed record LspServerOptions(string? LogPath = null, string? SolutionPath = null, RoslynService? Service = null);
 
 /// <summary>
 /// An LSP server over a pair of byte streams (stdin/stdout in production, a duplex pipe in tests).
@@ -19,6 +27,7 @@ public sealed class LspServer : IAsyncDisposable
     private readonly Stream _input;
     private readonly Stream _output;
     private readonly LspServerOptions _options;
+    private readonly LspHandlers _handlers;
     private readonly CancellationTokenSource _disposeCts = new();
     private Task<int>? _run;
 
@@ -27,7 +36,14 @@ public sealed class LspServer : IAsyncDisposable
         _input = input;
         _output = output;
         _options = options;
+        _handlers = new LspHandlers(options);
     }
+
+    /// <summary>
+    /// Completes when the background solution load has finished, successfully or not. Already
+    /// complete when the options supply a loaded <see cref="LspServerOptions.Service"/>.
+    /// </summary>
+    public Task SolutionLoaded => _handlers.SolutionLoaded;
 
     /// <summary>
     /// Serves until the client sends <c>exit</c> or closes the input stream.
@@ -49,6 +65,14 @@ public sealed class LspServer : IAsyncDisposable
             }
         }
 
+        _handlers.Stop();
+        if (_handlers.OwnsService)
+        {
+            // Let an in-flight background load finish before tearing the workspace down.
+            await Task.WhenAny(_handlers.SolutionLoaded, Task.Delay(TimeSpan.FromSeconds(30)));
+            _handlers.Service.Dispose();
+        }
+
         _disposeCts.Dispose();
     }
 
@@ -60,7 +84,7 @@ public sealed class LspServer : IAsyncDisposable
         // StreamJsonRpc talks to one end of an in-memory pipe; the pumps copy whole frames between
         // that pipe and the real streams, so every message is logged exactly once and unbroken.
         var (pumpSide, rpcSide) = FullDuplexStream.CreatePair();
-        var handlers = new LspHandlers();
+        var handlers = _handlers;
         var formatter = new SystemTextJsonFormatter
         {
             JsonSerializerOptions =
@@ -70,7 +94,12 @@ public sealed class LspServer : IAsyncDisposable
             },
         };
 
-        using var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(rpcSide, rpcSide, formatter));
+        using var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(rpcSide, rpcSide, formatter))
+        {
+            // Handlers start one at a time in arrival order; each one's first act is to enqueue its
+            // work on the RequestQueue, so the queue order is the arrival order.
+            SynchronizationContext = new Microsoft.VisualStudio.Threading.NonConcurrentSynchronizationContext(sticky: false),
+        };
         rpc.AddLocalRpcTarget(handlers);
         handlers.Attach(rpc);
         rpc.StartListening();

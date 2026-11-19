@@ -30,6 +30,7 @@
 | `Directory.Build.props`              | Shared MSBuild properties for every `src/` project (`<Version>`, TFM, LangVersion, `RoslynVersion`, Source Link) |
 | `DotNetLens.Core/`                   | Library project: Roslyn workspace and all analysis code. No MCP types |
 | `DotNetLens.Mcp/`                    | Exe project: MCP front-end. Assembly/package/tool name stay `DotNetLensMcp` / `dotnetlens` |
+| `DotNetLens.Lsp/`                    | Exe project (experimental, M2 spike): LSP stdio front-end on Core; assembly `DotNetLensLsp`; not packed or published, not counted in the 74 tools |
 | `DotNetLens.Core/RoslynService.cs`   | Workspace core, language helpers, compilation cache, source-generator handling |
 | `DotNetLens.Core/RoslynService/Language/`        | C#/VB strategy-pattern implementations; language-specific helpers   |
 | `DotNetLens.Core/RoslynService/Navigation/`      | Symbol navigation — C#+VB                                           |
@@ -42,6 +43,8 @@
 | `DotNetLens.Core/RoslynService/Discovery/`       | Attributes, DI, reflection, packages, source generators             |
 | `DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
 | `DotNetLens.Core/RoslynService/Decompilation/`   | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
+| `DotNetLens.Core/RoslynService/Editor/`         | Typed editor API for the LSP front-end (DTO records, no MCP or LSP types) |
+| `DotNetLens.Core/FileUri.cs`, `SolutionLocator.cs` | URI ↔ path conversion; deterministic solution discovery |
 | `DotNetLens.Mcp/McpServer.cs`        | MCP protocol loop and JSON-RPC handling                             |
 | `DotNetLens.Mcp/ToolCatalog.cs`      | Tool definitions and input schemas                                  |
 | `DotNetLens.Mcp/McpToolCallHandler.cs` | Tool routing and argument mapping                                   |
@@ -75,6 +78,7 @@ What typically needs updating:
 | Layer                | File(s)                                       | Responsibility                                                       |
 | -------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
 | MCP tool dispatch    | `DotNetLens.Mcp/McpServer.cs`                 | Receives tool calls, routes to service, holds tool descriptions      |
+| LSP front-end        | `DotNetLens.Lsp/LspHandlers.cs`               | LSP document sync, publishDiagnostics, definition, references; one request queue |
 | Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
 | Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.csproj`, file watcher, incremental sync               |
 

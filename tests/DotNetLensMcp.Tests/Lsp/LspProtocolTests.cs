@@ -36,7 +36,7 @@ public class LspProtocolTests
     }
 
     [Fact]
-    public async Task DidOpen_PublishesSyntheticDiagnosticForSameUri()
+    public async Task DidOpen_WithoutSolution_PublishesEmptyDiagnostics()
     {
         await using var client = LspTestClient.Start();
         await client.InitializeAsync("file:///d%3A/x");
@@ -45,21 +45,21 @@ public class LspProtocolTests
         {
             textDocument = new { uri = ProbeUri, languageId = "vb", version = 1, text = "Module M\nEnd Module\n" }
         });
-        AssertSyntheticDiagnostic(await client.NextDiagnosticsAsync(ProbeUri, Wait));
+        AssertNoDiagnostics(await client.NextDiagnosticsAsync(ProbeUri, Wait));
 
         await client.NotifyAsync("textDocument/didChange", new
         {
             textDocument = new { uri = ProbeUri, version = 2 },
             contentChanges = new[] { new { text = "Module M\n\nEnd Module\n" } }
         });
-        AssertSyntheticDiagnostic(await client.NextDiagnosticsAsync(ProbeUri, Wait));
+        AssertNoDiagnostics(await client.NextDiagnosticsAsync(ProbeUri, Wait));
 
         await client.NotifyAsync("textDocument/didSave", new
         {
             textDocument = new { uri = ProbeUri },
             text = "Module M\n\nEnd Module\n"
         });
-        AssertSyntheticDiagnostic(await client.NextDiagnosticsAsync(ProbeUri, Wait));
+        AssertNoDiagnostics(await client.NextDiagnosticsAsync(ProbeUri, Wait));
     }
 
     [Fact]
@@ -146,21 +146,10 @@ public class LspProtocolTests
         (await FramePump.ReadFrameAsync(source, CancellationToken.None)).Should().BeNull();
     }
 
-    private static void AssertSyntheticDiagnostic(JsonElement published)
+    private static void AssertNoDiagnostics(JsonElement published)
     {
         published.GetProperty("uri").GetString().Should().Be(ProbeUri);
-        var diagnostics = published.GetProperty("diagnostics");
-        diagnostics.GetArrayLength().Should().Be(1);
-
-        var diagnostic = diagnostics[0];
-        var range = diagnostic.GetProperty("range");
-        range.GetProperty("start").GetProperty("line").GetInt32().Should().Be(0);
-        range.GetProperty("start").GetProperty("character").GetInt32().Should().Be(0);
-        range.GetProperty("end").GetProperty("line").GetInt32().Should().Be(0);
-        range.GetProperty("end").GetProperty("character").GetInt32().Should().Be(1);
-        diagnostic.GetProperty("severity").GetInt32().Should().Be(1);
-        diagnostic.GetProperty("source").GetString().Should().Be("dotnet-lens-lsp");
-        diagnostic.GetProperty("message").GetString().Should().Be("dotnet-lens-lsp probe diagnostic");
+        published.GetProperty("diagnostics").GetArrayLength().Should().Be(0);
     }
 
     /// <summary>A read-only stream that returns at most one byte per read, to exercise split frames.</summary>
