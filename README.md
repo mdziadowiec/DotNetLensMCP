@@ -67,7 +67,7 @@ Unsupported tools return a structured `VB_NOT_SUPPORTED` error — they never cr
 ```bash
 git clone https://github.com/mdziadowiec/DotNetLensMCP
 cd DotNetLensMCP
-dotnet publish src -c Release -o ./publish
+dotnet publish src/DotNetLens.Mcp -c Release -o ./publish
 ```
 
 Run with:
@@ -310,26 +310,29 @@ Microsoft.CodeAnalysis (Roslyn)
 
 | File / Folder | Purpose |
 |--------------|---------|
-| `src/RoslynService.cs` | Core workspace service, language helpers, compilation cache, source-generator handling |
-| `src/RoslynService/Language/` | C#/VB strategy-pattern implementations; language-specific helpers |
-| `src/RoslynService/Navigation/` | Symbol navigation tools (C#+VB) |
-| `src/RoslynService/Analysis/` | Diagnostics, project structure, organize/format tools |
-| `src/RoslynService/Refactoring/` | Refactoring tools (C# only, guarded) |
-| `src/RoslynService/CodeActions/` | Code actions (C# only, guarded) |
-| `src/RoslynService/CodeGeneration/` | Code generation tools (C# only, guarded) |
-| `src/RoslynService/Compound/` | Data/control-flow compound tools (C# only, guarded) |
-| `src/RoslynService/TypeDiscovery/` | Type/member queries (C#+VB) |
-| `src/RoslynService/Discovery/` | Discovery tools for attributes, DI, reflection, packages, and source generators |
-| `src/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
-| `src/RoslynService/Decompilation/` | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
-| `src/McpServer.cs` | MCP protocol loop and JSON-RPC handling |
-| `src/ToolCatalog.cs` | MCP tool definitions and input schemas |
-| `src/McpToolCallHandler.cs` | Tool routing and argument mapping |
-| `src/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`) |
+| `src/Directory.Build.props` | Shared MSBuild properties for the `src/` projects (TFM, language version, Roslyn version, Source Link) |
+| `src/DotNetLens.Core/` | Library: Roslyn workspace and all analysis code (`DotNetLens.Core.csproj`) |
+| `src/DotNetLens.Mcp/` | Executable: MCP front-end; builds `DotNetLensMcp.dll` and the `dotnetlens` tool (`DotNetLens.Mcp.csproj`, holds `<Version>`) |
+| `src/DotNetLens.Core/RoslynService.cs` | Core workspace service, language helpers, compilation cache, source-generator handling |
+| `src/DotNetLens.Core/RoslynService/Language/` | C#/VB strategy-pattern implementations; language-specific helpers |
+| `src/DotNetLens.Core/RoslynService/Navigation/` | Symbol navigation tools (C#+VB) |
+| `src/DotNetLens.Core/RoslynService/Analysis/` | Diagnostics, project structure, organize/format tools |
+| `src/DotNetLens.Core/RoslynService/Refactoring/` | Refactoring tools (C# only, guarded) |
+| `src/DotNetLens.Core/RoslynService/CodeActions/` | Code actions (C# only, guarded) |
+| `src/DotNetLens.Core/RoslynService/CodeGeneration/` | Code generation tools (C# only, guarded) |
+| `src/DotNetLens.Core/RoslynService/Compound/` | Data/control-flow compound tools (C# only, guarded) |
+| `src/DotNetLens.Core/RoslynService/TypeDiscovery/` | Type/member queries (C#+VB) |
+| `src/DotNetLens.Core/RoslynService/Discovery/` | Discovery tools for attributes, DI, reflection, packages, and source generators |
+| `src/DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
+| `src/DotNetLens.Core/RoslynService/Decompilation/` | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
+| `src/DotNetLens.Mcp/McpServer.cs` | MCP protocol loop and JSON-RPC handling |
+| `src/DotNetLens.Mcp/ToolCatalog.cs` | MCP tool definitions and input schemas |
+| `src/DotNetLens.Mcp/McpToolCallHandler.cs` | Tool routing and argument mapping |
+| `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`) |
 
 ### Adding New Tools
 
-1. **Add method to the appropriate `src/RoslynService/<Category>/` file**:
+1. **Add method to the appropriate `src/DotNetLens.Core/RoslynService/<Category>/` file**:
 ```csharp
 public async Task<object> YourToolAsync(string filePath, int? param = null)
 {
@@ -347,9 +350,9 @@ public async Task<object> YourToolAsync(string filePath, int? param = null)
 }
 ```
 
-2. **Add tool definition** to `src/ToolCatalog.cs`
+2. **Add tool definition** to `src/DotNetLens.Mcp/ToolCatalog.cs`
 
-3. **Add routing** in `src/McpToolCallHandler.cs`
+3. **Add routing** in `src/DotNetLens.Mcp/McpToolCallHandler.cs`
 
 4. **Write tests** — add a VB.NET variant in `tests/DotNetLensMcp.Tests/VbNetTests.cs` if the tool should support VB.NET, or assert `VB_NOT_SUPPORTED` if it should not. `ToolCatalogTests` verifies catalog entries are routed.
 
