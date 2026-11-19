@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>DotNetLensLsp</AssemblyName>
+    <RollForward>LatestMajor</RollForward>
+    <IsPackable>false</IsPackable>
+    <Description>Experimental LSP stdio front-end for DotNetLens (in-process spike).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DotNetLensMcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="StreamJsonRpc" Version="2.26.150" />
+  </ItemGroup>
+</Project>
