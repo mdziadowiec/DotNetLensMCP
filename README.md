@@ -128,7 +128,7 @@ The daemon never writes to stdout. It logs its start, solution loads, client con
 - A call that was running when the daemon stopped is not run again, because it may already have changed files. It returns an error that says the connection was lost during the call and that its outcome is unknown. The next call reconnects.
 - The new daemon reads every file from disk. Run `roslyn_sync_documents` again if you need it.
 
-### Differences from in-process mode
+### Behaviour changes in 1.1.0
 
 - **Load path.** In daemon mode, `roslyn_load_solution` resolves a relative path, or a folder, to the full path of the solution. For a folder, it picks the solution with the most projects. The response shows the full path.
 - **Auto-load from a folder.** When `DOTNET_SOLUTION_PATH` is a folder, the auto-load picks the `.sln` or `.slnx` with the most projects. Ties go to the first path in ordinal order. Before 1.1.0, it took the first `.sln` file. This applies in both modes.
@@ -334,7 +334,7 @@ sync_documents()
 | Tool | Description | ![C#][cs] | ![VB.NET][vb] |
 |------|-------------|:---------:|:-------------:|
 | `health_check` | Server status | ✅ | ✅ |
-| `load_solution` | Load `.sln`/`.slnx` (mixed-language solutions supported) | ✅ | ✅ |
+| `load_solution` | Load `.sln`/`.slnx` (mixed-language solutions supported); in daemon mode, a relative path or a folder also works | ✅ | ✅ |
 | `sync_documents` | Sync file changes into loaded solution | ✅ | ✅ |
 | `get_project_structure` | Solution structure (shows language per project) | ✅ | ✅ |
 | `dependency_graph` | Project dependencies | ✅ | ✅ |
