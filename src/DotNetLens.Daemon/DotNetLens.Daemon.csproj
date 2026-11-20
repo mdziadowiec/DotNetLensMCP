@@ -23,13 +23,14 @@
     <ProjectReference Include="..\DotNetLens.Core\DotNetLens.Core.csproj" />
   </ItemGroup>
 
-  <!-- The daemon runs from bin/, so MSBuildWorkspace needs its build host there. -->
-  <Target Name="CopyBuildHostAfterBuild" AfterTargets="Build">
-    <ItemGroup>
-      <_BuildHostFiles Include="$(NuGetPackageRoot)microsoft.codeanalysis.workspaces.msbuild\$(RoslynVersion)\contentFiles\any\any\BuildHost-netcore\**\*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(_BuildHostFiles)"
-          DestinationFiles="@(_BuildHostFiles->'$(OutputPath)BuildHost-netcore\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-  </Target>
+  <!-- The daemon runs from bin/, so MSBuildWorkspace needs its build host there. As copy-to-output
+       items they also reach the bin/ of every project that references the daemon to ship it beside
+       itself. Publish output is left to the publishing project (DotNetLens.Mcp copies it there). -->
+  <ItemGroup>
+    <None Include="$(NuGetPackageRoot)microsoft.codeanalysis.workspaces.msbuild\$(RoslynVersion)\contentFiles\any\any\BuildHost-netcore\**\*"
+          Link="BuildHost-netcore\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="Never"
+          Visible="false" />
+  </ItemGroup>
 </Project>

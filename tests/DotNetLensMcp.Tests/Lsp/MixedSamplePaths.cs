@@ -13,6 +13,29 @@ internal static class MixedSamplePaths
 
     public static string Class1Cs { get; } = Path.Combine(Root, "CsSample", "Class1.cs");
 
+    /// <summary>
+    /// Copies the solution and its sources, without <c>bin</c> and <c>obj</c>, to a new folder
+    /// under the temp directory, for tests that write files. The caller deletes the folder.
+    /// </summary>
+    /// <returns>The new folder; the solution is <c>MixedSample.sln</c> in it.</returns>
+    public static string CopyToTemp()
+    {
+        var target = Path.Combine(Path.GetTempPath(), $"dotnet-lens-test-{Guid.NewGuid():N}");
+        foreach (var file in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(Root, file);
+            var directories = relative.Split(Path.DirectorySeparatorChar).SkipLast(1);
+            if (directories.Any(d => d is "bin" or "obj"))
+                continue;
+
+            var destination = Path.Combine(target, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
+
+        return target;
+    }
+
     private static string FindRepoRoot()
     {
         var dir = Directory.GetCurrentDirectory();

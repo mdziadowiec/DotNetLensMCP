@@ -13,8 +13,9 @@ namespace DotNetLensDaemon;
 /// </summary>
 /// <remarks>
 /// Every operation that touches the workspace, from every connection, runs on one FIFO
-/// <see cref="RequestQueue"/>. After each one, every client is told when the solution snapshot
-/// changed. The host does not register MSBuild; its process must do that first.
+/// <see cref="RequestQueue"/>. After each one, when the solution snapshot changed, every client is
+/// told, except the one whose call made the change: it already knows. The host does not register
+/// MSBuild; its process must do that first.
 /// </remarks>
 public sealed class LocalDaemonHost : IAsyncDisposable
 {
@@ -126,17 +127,18 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         return ToLoadResponse(await load);
     }
 
-    internal Task<string> ReloadAsync() => RunOnQueueAsync(async () => ToLoadResponse(await LoadAsync()));
+    internal Task<string> ReloadAsync(DaemonSession origin) =>
+        RunOnQueueAsync(async () => ToLoadResponse(await LoadAsync()), origin);
 
-    internal Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson)
+    internal Task<ToolCallResult> CallToolAsync(DaemonSession origin, string name, string? argumentsJson)
     {
         if (name != LoadTool)
-            return RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson));
+            return RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson), origin);
 
         // One daemon serves one solution. Loading it again is a reload through LoadAsync, which also
         // clears the overlays and updates the state; loading another would repoint every client.
         var refusal = RefuseOtherSolution(argumentsJson);
-        return refusal is null ? RunOnQueueAsync(LoadAsync) : Task.FromResult(refusal);
+        return refusal is null ? RunOnQueueAsync(LoadAsync, origin) : Task.FromResult(refusal);
     }
 
     internal Task<bool> SetDocumentTextAsync(DaemonSession session, string filePath, string text)
@@ -150,25 +152,26 @@ public sealed class LocalDaemonHost : IAsyncDisposable
             if (applied)
                 _overlays.Add(session, filePath);
             return applied;
-        });
+        }, session);
     }
 
-    internal Task<bool> RestoreDocumentFromDiskAsync(string filePath) =>
-        _state == DaemonLoadState.Loaded ? RunOnQueueAsync(() => RestoreFromDiskAsync(filePath)) : Task.FromResult(false);
+    internal Task<bool> RestoreDocumentFromDiskAsync(DaemonSession origin, string filePath) =>
+        _state == DaemonLoadState.Loaded ? RunOnQueueAsync(() => RestoreFromDiskAsync(filePath), origin) : Task.FromResult(false);
 
-    internal Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath) =>
+    internal Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(DaemonSession origin, string filePath) =>
         _state == DaemonLoadState.Loaded
-            ? RunOnQueueAsync(() => _service.GetDocumentDiagnosticsAsync(filePath))
+            ? RunOnQueueAsync(() => _service.GetDocumentDiagnosticsAsync(filePath), origin)
             : Task.FromResult<IReadOnlyList<EditorDiagnostic>>([]);
 
-    internal Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character) =>
+    internal Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(DaemonSession origin, string filePath, int line, int character) =>
         _state == DaemonLoadState.Loaded
-            ? RunOnQueueAsync(() => _service.FindDefinitionsAsync(filePath, line, character))
+            ? RunOnQueueAsync(() => _service.FindDefinitionsAsync(filePath, line, character), origin)
             : Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
-    internal Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration) =>
+    internal Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
+        DaemonSession origin, string filePath, int line, int character, bool includeDeclaration) =>
         _state == DaemonLoadState.Loaded
-            ? RunOnQueueAsync(() => _service.FindReferenceRangesAsync(filePath, line, character, includeDeclaration))
+            ? RunOnQueueAsync(() => _service.FindReferenceRangesAsync(filePath, line, character, includeDeclaration), origin)
             : Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
     // A failed load reaches the client as a RemoteInvocationException with the original message;
@@ -409,7 +412,15 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         _completion.TrySetResult();
     }
 
-    private Task<T> RunOnQueueAsync<T>(Func<Task<T>> work) => _queue.EnqueueAsync(async () =>
+    /// <summary>
+    /// Runs <paramref name="work"/> on the queue, then tells every client except
+    /// <paramref name="origin"/> if it replaced the solution snapshot.
+    /// </summary>
+    /// <remarks>
+    /// The client that made the change gets its answer instead. Told too, it could not match the
+    /// notification to its own call, because the two can arrive in either order.
+    /// </remarks>
+    private Task<T> RunOnQueueAsync<T>(Func<Task<T>> work, DaemonSession? origin = null) => _queue.EnqueueAsync(async () =>
     {
         var before = _service.CurrentSolution;
         try
@@ -419,18 +430,21 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         finally
         {
             if (!ReferenceEquals(before, _service.CurrentSolution))
-                BroadcastWorkspaceChanged();
+                BroadcastWorkspaceChanged(origin);
         }
     });
 
-    private void BroadcastWorkspaceChanged()
+    private void BroadcastWorkspaceChanged(DaemonSession? origin)
     {
         List<DaemonSession> sessions;
         lock (_gate)
             sessions = [.. _sessions];
 
         foreach (var session in sessions)
-            session.NotifyWorkspaceChanged();
+        {
+            if (!ReferenceEquals(session, origin))
+                session.NotifyWorkspaceChanged();
+        }
     }
 
     private async Task<ToolCallResult> LoadAsync()

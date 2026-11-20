@@ -1,24 +1,10 @@
 using DotNetLensLsp;
-using Microsoft.Build.Locator;
 
 // Take the raw stdio streams for the protocol first, then point Console.Out at stderr so that
 // no stray Console.Write anywhere in the process can corrupt the LSP framing on stdout.
 var stdout = Console.OpenStandardOutput();
 var stdin = Console.OpenStandardInput();
 Console.SetOut(Console.Error);
-
-// Register MSBuild before any Roslyn workspace code runs.
-try
-{
-    MSBuildLocator.RegisterDefaults();
-}
-catch (InvalidOperationException ex) when (ex.Message.Contains("No instances"))
-{
-    Console.Error.WriteLine("Error: No compatible MSBuild/SDK found.");
-    Console.Error.WriteLine("DotNetLensLsp requires .NET 10.0 SDK or later.");
-    Console.Error.WriteLine($"Details: {ex.Message}");
-    return 1;
-}
 
 var logPath = ArgumentValue(args, "--log")
     ?? Environment.GetEnvironmentVariable("DOTNET_LENS_LSP_LOG")

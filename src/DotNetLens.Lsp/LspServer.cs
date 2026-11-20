@@ -11,13 +11,15 @@ namespace DotNetLensLsp;
 /// </summary>
 /// <param name="LogPath">File that receives every message in both directions; <see langword="null"/> disables the log.</param>
 /// <param name="SolutionPath">
-/// Solution file or directory to load. When <see langword="null"/>, <c>DOTNET_SOLUTION_PATH</c> and then the
-/// client's workspace folder are used (see <see cref="SolutionLocator"/>).
+/// Solution file or directory to serve. When <see langword="null"/>, <c>DOTNET_SOLUTION_PATH</c> and then the
+/// client's workspace folder are used (see <see cref="SolutionLocator"/>). The server connects to that
+/// solution's daemon, and starts the daemon when none is running.
 /// </param>
-/// <param name="Service">
-/// An already-loaded workspace to serve instead of loading one. The server does not dispose it.
+/// <param name="PipeName">
+/// The pipe of a daemon that is already running. When set, the server connects to it and never starts
+/// a daemon, and <paramref name="SolutionPath"/> is not used.
 /// </param>
-public sealed record LspServerOptions(string? LogPath = null, string? SolutionPath = null, RoslynService? Service = null);
+public sealed record LspServerOptions(string? LogPath = null, string? SolutionPath = null, string? PipeName = null);
 
 /// <summary>
 /// An LSP server over a pair of byte streams (stdin/stdout in production, a duplex pipe in tests).
@@ -40,8 +42,8 @@ public sealed class LspServer : IAsyncDisposable
     }
 
     /// <summary>
-    /// Completes when the background solution load has finished, successfully or not. Already
-    /// complete when the options supply a loaded <see cref="LspServerOptions.Service"/>.
+    /// Completes when the first connection to the daemon and its solution load have finished,
+    /// successfully or not, or when the server is disposed.
     /// </summary>
     public Task SolutionLoaded => _handlers.SolutionLoaded;
 
@@ -65,18 +67,9 @@ public sealed class LspServer : IAsyncDisposable
             }
         }
 
+        // Never waits for a load in progress, which can take minutes: the daemon keeps loading for
+        // its other clients.
         _handlers.Stop();
-        if (_handlers.OwnsService)
-        {
-            // Never block exit on a load in progress (it can take minutes), and never dispose the
-            // workspace under it: dispose once the load has finished instead.
-            var service = _handlers.Service;
-            if (_handlers.LoadTask is { IsCompleted: false } load)
-                _ = load.ContinueWith(_ => service.Dispose(), TaskScheduler.Default);
-            else
-                service.Dispose();
-        }
-
         _disposeCts.Dispose();
     }
 

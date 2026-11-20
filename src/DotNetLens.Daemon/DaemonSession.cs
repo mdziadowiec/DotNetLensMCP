@@ -65,23 +65,23 @@ internal sealed class DaemonSession : IDaemonService, IDisposable
 
     public Task<string> WaitForInitialLoadAsync() => _host.WaitForInitialLoadAsync();
 
-    public Task<string> ReloadAsync() => _host.ReloadAsync();
+    public Task<string> ReloadAsync() => _host.ReloadAsync(this);
 
     public Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson) =>
-        _host.CallToolAsync(name, argumentsJson);
+        _host.CallToolAsync(this, name, argumentsJson);
 
     public Task<bool> SetDocumentTextAsync(string filePath, string text) =>
         _host.SetDocumentTextAsync(this, filePath, text);
 
     public Task<bool> RestoreDocumentFromDiskAsync(string filePath) =>
-        _host.RestoreDocumentFromDiskAsync(filePath);
+        _host.RestoreDocumentFromDiskAsync(this, filePath);
 
     public Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath) =>
-        _host.GetDocumentDiagnosticsAsync(filePath);
+        _host.GetDocumentDiagnosticsAsync(this, filePath);
 
     public Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character) =>
-        _host.FindDefinitionsAsync(filePath, line, character);
+        _host.FindDefinitionsAsync(this, filePath, line, character);
 
     public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration) =>
-        _host.FindReferenceRangesAsync(filePath, line, character, includeDeclaration);
+        _host.FindReferenceRangesAsync(this, filePath, line, character, includeDeclaration);
 }

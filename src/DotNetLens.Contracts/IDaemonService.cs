@@ -60,13 +60,13 @@ public interface IDaemonService
 }
 
 /// <summary>
-/// The notifications the daemon sends to every connected client.
+/// The notifications the daemon sends to its connected clients.
 /// </summary>
 public interface IDaemonEvents
 {
     /// <summary>
     /// Tells a client that the workspace changed, so cached results are out of date. Sent as the
-    /// notification <c>workspaceChanged</c>.
+    /// notification <c>workspaceChanged</c> to every client except the one whose call made the change.
     /// </summary>
     void WorkspaceChanged();
 }

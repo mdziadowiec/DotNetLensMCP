@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DotNetLensDaemon;
 using DotNetLensLsp;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
@@ -7,22 +8,51 @@ using Xunit;
 namespace DotNetLensMcp.Tests.Lsp;
 
 /// <summary>
-/// Loads MixedSample once for <see cref="LspRoslynTests"/>; each test shares the loaded service.
+/// Hosts one daemon on MixedSample for <see cref="LspRoslynTests"/>; each test connects its own LSP
+/// server to it. <see cref="Service"/> is the fixture's own connection to that daemon.
 /// </summary>
 public sealed class MixedSampleServiceFixture : IAsyncLifetime
 {
-    public RoslynService Service { get; } = new();
+    private StreamJsonRpc.JsonRpc? _rpc;
+
+    public MixedSampleServiceFixture()
+    {
+        Host = new LocalDaemonHost(MixedSamplePaths.SolutionPath, PipeName, TimeSpan.FromMinutes(10));
+    }
+
+    public string PipeName { get; } = $"dotnet-lens-test-{Guid.NewGuid():N}";
+
+    public LocalDaemonHost Host { get; }
+
+    public IDaemonService Service { get; private set; } = null!;
 
     public async Task InitializeAsync()
     {
-        var result = JObject.FromObject(await Service.LoadSolutionAsync(MixedSamplePaths.SolutionPath));
+        await Host.StartAsync();
+        (Service, _rpc) = await DaemonConnection.ConnectAsync(PipeName, null, TimeSpan.FromSeconds(10));
+        var result = JObject.Parse(await Service.WaitForInitialLoadAsync());
         result["success"]?.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
     }
 
-    public Task DisposeAsync()
+    /// <summary>
+    /// Waits until the previous test's LSP connection has closed and the daemon has run the overlay
+    /// release that follows, so its workspace change cannot reach the next test's server.
+    /// </summary>
+    public async Task SettleAsync()
     {
-        Service.Dispose();
-        return Task.CompletedTask;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (Host.ConnectedClients > 1 && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+
+        // The release is queued just after the connection count drops; a queued call runs after it.
+        await Task.Delay(50);
+        await Service.GetDocumentDiagnosticsAsync(MixedSamplePaths.TestServiceVb);
+    }
+
+    public async Task DisposeAsync()
+    {
+        _rpc?.Dispose();
+        await Host.DisposeAsync();
     }
 }
 
@@ -227,7 +257,10 @@ public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
     [Fact]
     public async Task DidOpen_BeforeLoad_PublishesAfterLoad()
     {
-        await using var client = LspTestClient.Start(new LspServerOptions(SolutionPath: MixedSamplePaths.SolutionPath));
+        var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
+        await using var daemon = new LocalDaemonHost(MixedSamplePaths.SolutionPath, pipeName, TimeSpan.FromMinutes(5));
+        await daemon.StartAsync();
+        await using var client = LspTestClient.Start(new LspServerOptions(PipeName: pipeName));
 
         await client.InitializeAsync(ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!));
         client.Server.SolutionLoaded.IsCompleted.Should().BeFalse("initialize must not wait for the solution load");
@@ -249,12 +282,14 @@ public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
             .Should().Contain("BC30451");
     }
 
-    private Task<LspTestClient> StartAsync() => StartWithServiceAsync(_fixture.Service);
-
-    private static async Task<LspTestClient> StartWithServiceAsync(RoslynService service)
+    private async Task<LspTestClient> StartAsync()
     {
-        var client = LspTestClient.Start(new LspServerOptions(Service: service));
+        await _fixture.SettleAsync();
+        var client = LspTestClient.Start(new LspServerOptions(PipeName: _fixture.PipeName));
         await client.InitializeAsync(ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!));
+
+        // The daemon has loaded already; connecting to it and taking over its state is quick.
+        await client.Server.SolutionLoaded.WaitAsync(TimeSpan.FromSeconds(30));
         return client;
     }
 

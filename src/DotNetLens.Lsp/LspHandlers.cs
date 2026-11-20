@@ -7,8 +7,22 @@ namespace DotNetLensLsp;
 
 /// <summary>
 /// JSON-RPC target for the LSP methods this server handles. Every method that touches documents
-/// or the workspace runs on one <see cref="RequestQueue"/>, in arrival order.
+/// or the workspace runs on one <see cref="RequestQueue"/>, in arrival order, and reaches the
+/// workspace only through the solution's daemon.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <c>initialized</c> connects to the daemon, or starts it, and waits for its solution load off the
+/// queue; requests answer with empty results until then. When the daemon reports that another
+/// client changed the workspace, the open documents are published again.
+/// </para>
+/// <para>
+/// When the connection is lost, the server goes back to loading and connects again: through
+/// <see cref="DaemonConnector.ConnectOrStartAsync(string, IDaemonEvents?, CancellationToken)"/>, or
+/// to the same pipe when <see cref="LspServerOptions.PipeName"/> is set. It then sends the text of
+/// every open document again and publishes. If that connection fails, the server serves no solution.
+/// </para>
+/// </remarks>
 internal sealed class LspHandlers
 {
     internal const string ServerName = "dotnet-lens-lsp";
@@ -17,26 +31,36 @@ internal sealed class LspHandlers
     private static readonly string ServerVersion =
         typeof(LspHandlers).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
+    private static readonly TimeSpan PipeConnectTimeout = TimeSpan.FromSeconds(10);
+
     private readonly RequestQueue _queue = new();
     private readonly OpenDocuments _documents = new();
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _solutionLoaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly RoslynService _service;
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly Lock _gate = new();
+    private readonly IDaemonEvents _events;
     private readonly string? _solutionPath;
+    private readonly string? _pipeName;
     private JsonRpc? _rpc;
     private string? _rootPath;
+    private string? _solution;
     private SolutionState _state;
+
+    // Set on the queue under _gate; Stop clears it under _gate.
+    private DaemonLink? _daemon;
+    private bool _stopped;
+
+    // The workspace changes the daemon reported, and how many of them had arrived when the last
+    // publish pass started. _changesPublished is read and written only on the queue.
+    private long _changesReceived;
+    private long _changesPublished;
 
     public LspHandlers(LspServerOptions options)
     {
-        _service = options.Service ?? new RoslynService();
-        OwnsService = options.Service is null;
         _solutionPath = options.SolutionPath;
-        if (_service.IsSolutionLoaded)
-        {
-            _state = SolutionState.Loaded;
-            _solutionLoaded.TrySetResult();
-        }
+        _pipeName = options.PipeName;
+        _events = new DaemonEvents(this);
     }
 
     private enum SolutionState
@@ -52,22 +76,32 @@ internal sealed class LspHandlers
     public bool ShutdownRequested { get; private set; }
 
     /// <summary>
-    /// Completes when the background solution load has finished, successfully or not.
+    /// Completes when the first connection to the daemon and its solution load have finished,
+    /// successfully or not, or when the server stops.
     /// </summary>
     public Task SolutionLoaded => _solutionLoaded.Task;
 
-    public bool OwnsService { get; }
-
-    /// <summary>
-    /// The background solution load, or <see langword="null"/> when none was started.
-    /// </summary>
-    public Task? LoadTask { get; private set; }
-
-    public RoslynService Service => _service;
-
     public void Attach(JsonRpc rpc) => _rpc = rpc;
 
-    public void Stop() => _queue.Complete();
+    /// <summary>
+    /// Stops the queue and closes the daemon connection, without waiting for a load in progress.
+    /// The daemon keeps running for its other clients.
+    /// </summary>
+    public void Stop()
+    {
+        DaemonLink? daemon;
+        lock (_gate)
+        {
+            _stopped = true;
+            daemon = _daemon;
+            _daemon = null;
+        }
+
+        _stopping.Cancel();
+        _queue.Complete();
+        daemon?.Dispose();
+        _solutionLoaded.TrySetResult();
+    }
 
     [JsonRpcMethod("initialize", UseSingleObjectParameterDeserialization = true)]
     public InitializeResult Initialize(JsonElement @params)
@@ -87,29 +121,29 @@ internal sealed class LspHandlers
         if (_state != SolutionState.NotStarted)
             return Task.CompletedTask;
 
-        string? solution;
-        try
+        // A daemon on an explicit pipe serves its own solution, so there is nothing to discover.
+        if (_pipeName is null)
         {
-            solution = SolutionLocator.Find(
-                _solutionPath, Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH"), _rootPath);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[{ServerName}] Solution discovery failed: {ex.Message}");
-            solution = null;
+            try
+            {
+                _solution = SolutionLocator.Find(
+                    _solutionPath, Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH"), _rootPath);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[{ServerName}] Solution discovery failed: {ex.Message}");
+            }
+
+            if (_solution is null)
+            {
+                Console.Error.WriteLine($"[{ServerName}] No solution found (workspace root: {_rootPath ?? "<none>"}).");
+                _state = SolutionState.None;
+                _solutionLoaded.TrySetResult();
+                return Task.CompletedTask;
+            }
         }
 
-        if (solution is null)
-        {
-            Console.Error.WriteLine($"[{ServerName}] No solution found (workspace root: {_rootPath ?? "<none>"}).");
-            _state = SolutionState.None;
-            _solutionLoaded.TrySetResult();
-            return Task.CompletedTask;
-        }
-
-        // The load runs off the queue so requests keep being answered (with empty results) meanwhile.
-        _state = SolutionState.Loading;
-        LoadTask = Task.Run(() => LoadInBackgroundAsync(solution));
+        StartConnecting();
         return Task.CompletedTask;
     });
 
@@ -176,8 +210,7 @@ internal sealed class LspHandlers
             return;
 
         _documents.Close(path);
-        if (await ReadDiskTextAsync(path) is { } diskText)
-            await ApplyTextAsync(path, diskText);
+        await CallDaemonAsync(daemon => daemon.RestoreDocumentFromDiskAsync(path));
 
         await PublishAsync(document.Uri, []);
         await PublishOpenDocumentsAsync();
@@ -190,8 +223,8 @@ internal sealed class LspHandlers
             return Array.Empty<LspLocation>();
 
         var (path, line, character) = PositionOf(@params);
-        var ranges = await _service.FindDefinitionsAsync(path, line, character);
-        return ranges.Select(ToLocation).ToArray();
+        var ranges = await CallDaemonAsync(daemon => daemon.FindDefinitionsAsync(path, line, character));
+        return (ranges ?? []).Select(ToLocation).ToArray();
     });
 
     [JsonRpcMethod("textDocument/references", UseSingleObjectParameterDeserialization = true)]
@@ -204,29 +237,56 @@ internal sealed class LspHandlers
         var includeDeclaration = @params.TryGetProperty("context", out var context)
             && context.TryGetProperty("includeDeclaration", out var flag)
             && flag.ValueKind == JsonValueKind.True;
-        var ranges = await _service.FindReferenceRangesAsync(path, line, character, includeDeclaration);
-        return ranges.Select(ToLocation).ToArray();
+        var ranges = await CallDaemonAsync(daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration));
+        return (ranges ?? []).Select(ToLocation).ToArray();
     });
 
-    private async Task LoadInBackgroundAsync(string solutionPath)
+    // On the queue. The connection and the load run off the queue, so requests keep being
+    // answered (with empty results) meanwhile.
+    private void StartConnecting()
     {
+        _state = SolutionState.Loading;
+        _ = Task.Run(ConnectInBackgroundAsync);
+    }
+
+    private async Task ConnectInBackgroundAsync()
+    {
+        var ct = _stopping.Token;
+        DaemonLink? daemon = null;
+        var adopted = false;
         try
         {
+            var loaded = false;
             try
             {
-                Console.Error.WriteLine($"[{ServerName}] Loading {solutionPath}");
-                await _service.LoadSolutionAsync(solutionPath);
+                Console.Error.WriteLine($"[{ServerName}] Connecting to the daemon of {_solution ?? $"pipe {_pipeName}"}");
+                daemon = await ConnectAsync(ct);
+                await daemon.Service.WaitForInitialLoadAsync().WaitAsync(ct);
+
+                // A load can fail without throwing; the daemon's state says how it ended.
+                loaded = (await daemon.Service.GetInfoAsync().WaitAsync(ct)).State == DaemonLoadState.Loaded;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[{ServerName}] Solution load failed: {ex}");
+                Console.Error.WriteLine($"[{ServerName}] Daemon connection or solution load failed: {ex.Message}");
             }
 
-            // Back on the queue: switch state, replay the text of documents opened during the load,
-            // then publish their diagnostics. The queue rejects the step once the server is stopping.
+            // Back on the queue: switch state, send the text of every open document, then publish
+            // their diagnostics. The queue rejects the step once the server is stopping.
             await _queue.EnqueueAsync(async () =>
             {
-                _state = _service.IsSolutionLoaded ? SolutionState.Loaded : SolutionState.None;
+                adopted = loaded && Adopt(daemon!);
+                if (_stopped)
+                    return;
+
+                _state = adopted ? SolutionState.Loaded : SolutionState.None;
+                if (!adopted)
+                    Console.Error.WriteLine($"[{ServerName}] No solution is loaded.");
+
                 foreach (var document in _documents.All.ToList())
                     await ApplyTextAsync(document.Path, document.Text);
                 await PublishOpenDocumentsAsync();
@@ -238,12 +298,91 @@ internal sealed class LspHandlers
         }
         finally
         {
+            if (!adopted)
+                daemon?.Dispose();
             _solutionLoaded.TrySetResult();
         }
     }
 
+    private async Task<DaemonLink> ConnectAsync(CancellationToken ct)
+    {
+        if (_pipeName is not null)
+        {
+            var (service, rpc) = await DaemonConnection.ConnectAsync(_pipeName, _events, PipeConnectTimeout, ct);
+            var disconnected = rpc.Completion.ContinueWith(
+                static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return new DaemonLink(service, disconnected, rpc);
+        }
+
+        var handle = await DaemonConnector.ConnectOrStartAsync(_solution!, _events, ct);
+        return new DaemonLink(handle.Service, handle.Disconnected, handle);
+    }
+
+    // On the queue. Returns false once the server is stopping; the caller then disposes the link.
+    private bool Adopt(DaemonLink daemon)
+    {
+        lock (_gate)
+        {
+            if (_stopped)
+                return false;
+
+            _daemon = daemon;
+        }
+
+        _ = daemon.Disconnected.ContinueWith(_ => OnDisconnected(daemon), TaskScheduler.Default);
+        return true;
+    }
+
+    private void OnDisconnected(DaemonLink daemon) =>
+        Observe(_queue.EnqueueAsync(() =>
+        {
+            lock (_gate)
+            {
+                // Stop closes the connection itself.
+                if (_stopped || !ReferenceEquals(_daemon, daemon))
+                    return Task.CompletedTask;
+
+                _daemon = null;
+            }
+
+            daemon.Dispose();
+            Console.Error.WriteLine($"[{ServerName}] Lost the daemon connection; connecting again.");
+            StartConnecting();
+            return Task.CompletedTask;
+        }));
+
+    // Another client changed the workspace, or a tool replaced the solution. The daemon does not
+    // report the changes this server makes itself.
+    private void OnWorkspaceChanged()
+    {
+        var change = Interlocked.Increment(ref _changesReceived);
+
+        // A publish pass that started after this notification arrived already shows the change.
+        Observe(_queue.EnqueueAsync(() => change <= _changesPublished ? Task.CompletedTask : PublishOpenDocumentsAsync()));
+    }
+
+    /// <summary>
+    /// Runs one daemon call while a solution is loaded.
+    /// </summary>
+    /// <returns>The result, or <see langword="default"/> when no solution is loaded or the connection is lost.</returns>
+    private async Task<T?> CallDaemonAsync<T>(Func<IDaemonService, Task<T>> call)
+    {
+        if (_state != SolutionState.Loaded || _daemon is not { } daemon)
+            return default;
+
+        try
+        {
+            return await call(daemon.Service);
+        }
+        catch (Exception ex) when (ex is ConnectionLostException or ObjectDisposedException or IOException)
+        {
+            // The reconnect that follows sends the open documents again and publishes.
+            return default;
+        }
+    }
+
     private Task ApplyTextAsync(string path, string text) =>
-        _state == SolutionState.Loaded ? _service.SetDocumentTextAsync(path, text) : Task.CompletedTask;
+        CallDaemonAsync(daemon => daemon.SetDocumentTextAsync(path, text));
 
     // During the load nothing is published: an early empty list would only be replaced moments
     // later, and the post-load pass publishes every open document.
@@ -252,17 +391,29 @@ internal sealed class LspHandlers
         if (_state is SolutionState.NotStarted or SolutionState.Loading)
             return;
 
+        _changesPublished = Interlocked.Read(ref _changesReceived);
         foreach (var document in _documents.All.ToList())
         {
-            var diagnostics = _state == SolutionState.Loaded
-                ? (await _service.GetDocumentDiagnosticsAsync(document.Path)).Select(ToLspDiagnostic).ToList()
-                : [];
+            IReadOnlyList<LspDiagnostic> diagnostics = [];
+            if (_state == SolutionState.Loaded)
+            {
+                // A lost connection ends the pass; the reconnect publishes again.
+                if (await CallDaemonAsync(daemon => daemon.GetDocumentDiagnosticsAsync(document.Path)) is not { } found)
+                    return;
+
+                diagnostics = found.Select(ToLspDiagnostic).ToList();
+            }
+
             await PublishAsync(document.Uri, diagnostics);
         }
     }
 
     private Task PublishAsync(string uri, IReadOnlyList<LspDiagnostic> diagnostics) =>
         _rpc!.NotifyWithParameterObjectAsync(PublishDiagnosticsMethod, new PublishDiagnosticsParams(uri, diagnostics));
+
+    private static void Observe(Task task) =>
+        _ = task.ContinueWith(
+            static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.NotOnRanToCompletion, TaskScheduler.Default);
 
     private static async Task<string?> ReadDiskTextAsync(string path) =>
         File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
@@ -314,4 +465,17 @@ internal sealed class LspHandlers
             ServerName,
             diagnostic.Message,
             diagnostic.Code);
+
+    private sealed class DaemonEvents(LspHandlers owner) : IDaemonEvents
+    {
+        public void WorkspaceChanged() => owner.OnWorkspaceChanged();
+    }
+
+    /// <summary>
+    /// An open daemon connection. Disposing it closes the connection; the daemon keeps running.
+    /// </summary>
+    private sealed record DaemonLink(IDaemonService Service, Task Disconnected, IDisposable Connection) : IDisposable
+    {
+        public void Dispose() => Connection.Dispose();
+    }
 }
