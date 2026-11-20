@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DotNetLensDaemon;
 using DotNetLensMcp.Tests.Lsp;
 using FluentAssertions;
 using Xunit;
@@ -161,6 +162,42 @@ public class LocalDaemonHostTests
         using var inProcess = await LoadInProcessAsync();
         var expected = await inProcess.GetDocumentDiagnosticsAsync(MixedSamplePaths.TestServiceVb);
         (await client.Service.GetDocumentDiagnosticsAsync(MixedSamplePaths.TestServiceVb)).Should().BeEquivalentTo(expected);
+    }
+
+    [Fact]
+    public async Task Connect_PendingBeforeStart_ServesInitialLoad()
+    {
+        var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
+        await using var host = new LocalDaemonHost(MixedSamplePaths.SolutionPath, pipeName, TimeSpan.FromMinutes(5));
+        var connecting = DaemonConnection.ConnectAsync(pipeName, null, TimeSpan.FromSeconds(10));
+
+        await host.StartAsync();
+        var (service, rpc) = await connecting;
+        using var _ = rpc;
+
+        JsonNode.Parse(await service.WaitForInitialLoadAsync())!["success"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AbortedConnects_DoNotStopHost()
+    {
+        await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);
+
+        // Clients that close at once can catch a listener before it waits for a connection, which
+        // surfaces as an IOException in the accept loop.
+        for (var round = 0; round < 20; round++)
+        {
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+            {
+                using var raw = new System.IO.Pipes.NamedPipeClientStream(
+                    ".", daemon.PipeName, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+                await raw.ConnectAsync(10_000);
+            })));
+        }
+
+        var client = await daemon.ConnectAsync();
+        (await client.Service.GetInfoAsync()).SolutionPath.Should().Be(MixedSamplePaths.SolutionPath);
+        daemon.Host.Completion.IsCompleted.Should().BeFalse("aborted connections must not stop the host");
     }
 
     private static async Task<RoslynService> LoadInProcessAsync()

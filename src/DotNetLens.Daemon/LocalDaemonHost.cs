@@ -86,14 +86,17 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     /// <exception cref="InvalidOperationException">The host was already started.</exception>
     public Task StartAsync()
     {
-        if (_acceptLoop is not null)
+        if (_initialLoad is not null)
             throw new InvalidOperationException("The daemon host is already started.");
 
         _log.Write($"Starting: solution {_solutionPath}, pipe {_pipeName}, idle timeout {_idleTimeout}");
-        _acceptLoop = AcceptLoopAsync(CreateListener(), _stopping.Token);
+
+        // The load and idle timer exist before the first listener: a client already waiting can be
+        // accepted, and send requests, before AcceptLoopAsync returns.
         _initialLoad = RunOnQueueAsync(LoadAsync);
         lock (_gate)
             ArmIdleTimer();
+        _acceptLoop = AcceptLoopAsync(CreateListener(), _stopping.Token);
         return Task.CompletedTask;
     }
 
@@ -197,6 +200,15 @@ public sealed class LocalDaemonHost : IAsyncDisposable
                 try
                 {
                     await listener.WaitForConnectionAsync(ct);
+                }
+                catch (IOException ex)
+                {
+                    // A client that opened this instance and closed it before the wait began
+                    // (a killed client, a probe) breaks only this instance.
+                    await listener.DisposeAsync();
+                    _log.Write($"Discarded a connection that closed before it was accepted: {ex.Message}");
+                    listener = CreateListener();
+                    continue;
                 }
                 catch
                 {
