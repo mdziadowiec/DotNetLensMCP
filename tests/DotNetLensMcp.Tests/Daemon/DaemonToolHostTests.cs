@@ -138,8 +138,38 @@ public class DaemonToolHostTests
             ResultText(first)["success"]!.GetValue<bool>().Should().BeTrue();
             ResultText(second)["success"]!.GetValue<bool>().Should().BeTrue();
             seen.Should().ContainSingle("the second load reuses the running daemon");
-            ReadLog(pipeName).Count(line => line.Contains("Load finished: Loaded", StringComparison.Ordinal))
+            DaemonLogFile.ReadLines(pipeName).Count(line => line.Contains("Load finished: Loaded", StringComparison.Ordinal))
                 .Should().Be(2, "the second load must reload, not return the first load's result");
+        }
+        finally
+        {
+            DaemonProcesses.Kill(pipeName, seen);
+        }
+    }
+
+    [Fact]
+    public async Task LoadSolution_SecondHostOnRunningDaemon_AttachesWithoutReload()
+    {
+        var pipeName = DaemonProcesses.UniquePipeName();
+        var seen = new HashSet<int>();
+        try
+        {
+            using var firstHost = CreateHost(pipeName);
+            using var firstServer = new McpServer(firstHost);
+            using var secondHost = CreateHost(pipeName);
+            using var secondServer = new McpServer(secondHost);
+            var load = ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath });
+
+            var first = Serialize(await firstServer.HandleRequestAsync(load));
+            seen.Add((await firstHost.GetDaemonInfoAsync())!.ProcessId);
+            var second = Serialize(await secondServer.HandleRequestAsync(load));
+            seen.Add((await secondHost.GetDaemonInfoAsync())!.ProcessId);
+
+            ResultText(first)["success"]!.GetValue<bool>().Should().BeTrue(first);
+            ResultText(second)["success"]!.GetValue<bool>().Should().BeTrue(second);
+            seen.Should().ContainSingle("the second host attaches to the running daemon");
+            DaemonLogFile.CountFinishedLoads(pipeName)
+                .Should().Be(1, "a front-end's first load on a running daemon attaches to its workspace");
         }
         finally
         {
@@ -350,17 +380,6 @@ public class DaemonToolHostTests
         }
 
         return blanked;
-    }
-
-    private static List<string> ReadLog(string pipeName)
-    {
-        using var stream = new FileStream(
-            DaemonPaths.LogPathFor(pipeName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream);
-        var lines = new List<string>();
-        while (reader.ReadLine() is { } line)
-            lines.Add(line);
-        return lines;
     }
 
     /// <summary>

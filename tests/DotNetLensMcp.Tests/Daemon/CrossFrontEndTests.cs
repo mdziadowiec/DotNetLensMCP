@@ -13,16 +13,15 @@ namespace DotNetLensMcp.Tests.Daemon;
 /// the other's changes. Every test gives its daemon its own pipe name and starts no process.
 /// </summary>
 /// <remarks>
-/// On a daemon it did not start, MCP <c>roslyn_load_solution</c> reloads the solution, which drops
-/// every client's buffers; the daemon then sends <c>documentsReset</c>, and the LSP sends its open
-/// documents again.
+/// An MCP front-end's first <c>roslyn_load_solution</c> attaches to the running daemon: the
+/// workspace, with every client's buffers, stays as it is. Only a repeat load from the same MCP
+/// front-end reloads it.
 /// </remarks>
 [Collection("MixedSample")]
 public class CrossFrontEndTests
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan LoadWait = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
     // Serializes a response as McpServer.RunAsync writes it to stdout.
     private static readonly JsonSerializerOptions ResponseJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -51,14 +50,15 @@ public class CrossFrontEndTests
         // The publish shows that the daemon has the new text; MCP gets no sync call.
         await lsp.NextDiagnosticsAsync(uri, Wait);
 
-        // An MCP front-end that did not start the daemon reloads it, which drops the LSP's buffer.
-        // The LSP sends it again on documentsReset, after the load call has returned, so the
-        // diagnostics are polled until they show it, for at most Wait.
+        // The MCP front-end attaches to the running daemon, so its first call already sees the
+        // LSP's buffer. A reload would drop it until the LSP resent it on documentsReset.
         using var mcp = new McpServer(DaemonToolHost.ForPipe(pipeName));
         await LoadAsync(mcp, MixedSamplePaths.SolutionPath);
-        var diagnostics = await PollDiagnosticsAsync(mcp, MixedSamplePaths.TestServiceVb, "BC30451");
+        var diagnostics = await CallToolAsync(
+            mcp, 2, "roslyn_get_diagnostics", new JsonObject { ["filePath"] = MixedSamplePaths.TestServiceVb });
 
         diagnostics.Should().Contain("BC30451");
+        DaemonLogFile.CountFinishedLoads(pipeName).Should().Be(1, "the MCP load attaches; it does not reload");
     }
 
     [Fact]
@@ -110,24 +110,6 @@ public class CrossFrontEndTests
         await client.InitializeAsync(FileUri.FromLocalPath(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!));
         await client.Server.SolutionLoaded.WaitAsync(LoadWait);
         return client;
-    }
-
-    /// <summary>
-    /// Calls <c>roslyn_get_diagnostics</c> until its result contains <paramref name="expected"/> or
-    /// <see cref="Wait"/> has passed, and returns the last result.
-    /// </summary>
-    private static async Task<string> PollDiagnosticsAsync(McpServer mcp, string filePath, string expected)
-    {
-        var deadline = DateTime.UtcNow + Wait;
-        var id = 100;
-        string result;
-        while (!(result = await CallToolAsync(mcp, id++, "roslyn_get_diagnostics", new JsonObject { ["filePath"] = filePath }))
-            .Contains(expected, StringComparison.Ordinal) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(PollInterval);
-        }
-
-        return result;
     }
 
     private static async Task LoadAsync(McpServer mcp, string solutionPath)

@@ -11,8 +11,10 @@ namespace DotNetLensMcp;
 /// <remarks>
 /// <para>
 /// <c>roslyn_load_solution</c> connects to the solution's daemon, starting it if none runs, and
-/// that daemon serves every later call. Before any load, calls run in this process and give the
-/// same no-solution answers as an in-process server; no daemon starts for them.
+/// that daemon serves every later call. A daemon that was already running is not reloaded: this
+/// host attaches to its workspace, which other front-ends may be using. Only a repeat load of the
+/// solution this host already uses reloads it. Before any load, calls run in this process and
+/// give the same no-solution answers as an in-process server; no daemon starts for them.
 /// </para>
 /// <para>
 /// A daemon failure comes back as the exception an in-process call throws, so the MCP response is
@@ -61,7 +63,8 @@ internal sealed class DaemonToolHost : IToolHost
 
     /// <summary>
     /// Creates a host bound to a daemon that already listens on <paramref name="pipeName"/>. It never
-    /// starts a daemon, and every load reloads that daemon's own solution.
+    /// starts a daemon, and every load uses that daemon's own solution: the first one attaches to
+    /// it, and a repeat load of the same path reloads it.
     /// </summary>
     internal static DaemonToolHost ForPipe(string pipeName) => new((_, ct) => ConnectToPipeAsync(pipeName, ct));
 
@@ -101,12 +104,56 @@ internal sealed class DaemonToolHost : IToolHost
             return await InProcess.CallToolAsync(LoadTool, arguments);
         }
 
-        var daemon = await ConnectAsync(solutionPath);
-        var json = daemon.StartedByThisCall
-            ? await InvokeAsync(daemon.Service.WaitForInitialLoadAsync)
-            : await InvokeAsync(daemon.Service.ReloadAsync);
-        return ParseResult(json);
+        if (IsBoundTo(solutionPath))
+        {
+            // A repeat load of the solution this host already uses: reload it from disk.
+            return ParseResult(await InvokeAsync(_daemon!.Service.ReloadAsync));
+        }
+
+        return ParseResult(await AttachAsync(await ConnectAsync(solutionPath)));
     }
+
+    /// <summary>
+    /// Returns the load result of a daemon this host has just connected to, without reloading a
+    /// workspace that is already loaded.
+    /// </summary>
+    /// <remarks>
+    /// A daemon that this connection started is loading the solution for this call, so its initial
+    /// load is the answer. A daemon that was already running keeps its workspace, and every other
+    /// client keeps its buffers. Only when that daemon's workspace is not loaded, after a failed
+    /// load, is the solution loaded again.
+    /// </remarks>
+    private static async Task<string> AttachAsync(DaemonLink daemon)
+    {
+        if (daemon.StartedByThisCall)
+            return await InvokeAsync(daemon.Service.WaitForInitialLoadAsync);
+
+        try
+        {
+            var json = await InvokeAsync(daemon.Service.WaitForInitialLoadAsync);
+
+            // The initial load succeeded, but a later reload can have failed.
+            if ((await daemon.Service.GetInfoAsync()).State == DaemonLoadState.Loaded)
+                return json;
+        }
+        catch (Exception ex) when (!IsConnectionLoss(ex))
+        {
+            // The initial load failed; the reload below gives this call its own answer.
+        }
+
+        return await InvokeAsync(daemon.Service.ReloadAsync);
+    }
+
+    private static bool IsConnectionLoss(Exception ex) =>
+        ex is ConnectionLostException or ObjectDisposedException or IOException and not FileNotFoundException;
+
+    // The same normalization as PipeNames.For: a full path, case-insensitive on Windows.
+    private bool IsBoundTo(string solutionPath) =>
+        _daemon is { Disconnected.IsCompleted: false }
+        && string.Equals(
+            _solutionPath,
+            solutionPath,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private static async Task<DaemonLink> ConnectToPipeAsync(string pipeName, CancellationToken ct)
     {
@@ -143,7 +190,7 @@ internal sealed class DaemonToolHost : IToolHost
         {
             result = await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson));
         }
-        catch (Exception ex) when (ex is ConnectionLostException or ObjectDisposedException or IOException and not FileNotFoundException)
+        catch (Exception ex) when (IsConnectionLoss(ex))
         {
             await Task.WhenAny(daemon.Disconnected, Task.Delay(DisconnectGrace));
             if (!daemon.Disconnected.IsCompleted)
