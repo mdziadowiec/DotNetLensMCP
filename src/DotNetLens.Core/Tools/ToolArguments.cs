@@ -118,7 +118,12 @@ internal sealed class ToolArguments
 
 internal sealed class ToolArgumentException : Exception
 {
-    private ToolArgumentException(string message, Exception? innerException = null)
+    internal ToolArgumentException(string message)
+        : base(message)
+    {
+    }
+
+    private ToolArgumentException(string message, Exception innerException)
         : base(message, innerException)
     {
     }

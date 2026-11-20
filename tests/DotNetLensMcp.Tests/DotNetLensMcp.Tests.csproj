@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\DotNetLens.Contracts\DotNetLens.Contracts.csproj" />
     <ProjectReference Include="..\..\src\DotNetLens.Core\DotNetLens.Core.csproj" />
     <ProjectReference Include="..\..\src\DotNetLens.Mcp\DotNetLens.Mcp.csproj" />
     <ProjectReference Include="..\..\src\DotNetLens.Lsp\DotNetLens.Lsp.csproj" />

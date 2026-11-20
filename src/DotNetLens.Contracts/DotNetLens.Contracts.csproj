@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <IsPackable>false</IsPackable>
+    <Description>Roslyn-free contract shared by the DotNetLens daemon and its front-ends.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DotNetLensMcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="StreamJsonRpc" Version="2.26.150" />
+    <!-- MessagePack (via StreamJsonRpc) depends on this MSBuild assembly. Microsoft.Build.Locator requires
+         MSBuild assemblies to load from the SDK, not from bin/ (MSBL001). -->
+    <PackageReference Include="Microsoft.NET.StringTools" Version="17.6.3" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
