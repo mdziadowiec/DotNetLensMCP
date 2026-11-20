@@ -1,0 +1,443 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DotNetLensMcp;
+using StreamJsonRpc;
+
+namespace DotNetLensDaemon;
+
+/// <summary>
+/// Hosts one Roslyn workspace for one solution and serves it to any number of clients over a
+/// named pipe.
+/// </summary>
+/// <remarks>
+/// Every operation that touches the workspace, from every connection, runs on one FIFO
+/// <see cref="RequestQueue"/>. After each one, every client is told when the solution snapshot
+/// changed. The host does not register MSBuild; its process must do that first.
+/// </remarks>
+public sealed class LocalDaemonHost : IAsyncDisposable
+{
+    // Identical to the MCP server's options, so a tool result serializes to the same bytes.
+    private static readonly JsonSerializerOptions ToolJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false,
+    };
+
+    private readonly string _solutionPath;
+    private readonly string _pipeName;
+    private readonly TimeSpan _idleTimeout;
+    private readonly RoslynService _service = new();
+    private readonly McpToolCallHandler _tools;
+    private readonly RequestQueue _queue = new();
+    private readonly OverlayTracker _overlays = new();
+    private readonly DaemonLog _log;
+    private readonly Lock _gate = new();
+    private readonly List<DaemonSession> _sessions = [];
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<ToolCallResult>? _initialLoad;
+    private Task? _acceptLoop;
+    private CancellationTokenSource? _idleCts;
+    private volatile DaemonLoadState _state = DaemonLoadState.Loading;
+    private int _lastSessionId;
+    private bool _stopped;
+
+    /// <summary>
+    /// Creates a host. Nothing starts until <see cref="StartAsync"/>.
+    /// </summary>
+    /// <param name="solutionPath">The solution to load.</param>
+    /// <param name="pipeName">The pipe to listen on.</param>
+    /// <param name="idleTimeout">How long the host waits with no connected client before it exits.</param>
+    public LocalDaemonHost(string solutionPath, string pipeName, TimeSpan idleTimeout)
+    {
+        _solutionPath = Path.GetFullPath(solutionPath);
+        _pipeName = pipeName;
+        _idleTimeout = idleTimeout;
+        _tools = new McpToolCallHandler(_service);
+        _log = new DaemonLog(pipeName);
+    }
+
+    /// <summary>
+    /// Completes when the host has stopped, after an idle exit or <see cref="DisposeAsync"/>.
+    /// </summary>
+    public Task Completion => _completion.Task;
+
+    /// <summary>
+    /// Gets the number of open client connections.
+    /// </summary>
+    public int ConnectedClients
+    {
+        get
+        {
+            lock (_gate)
+                return _sessions.Count;
+        }
+    }
+
+    /// <summary>
+    /// Starts listening on the pipe, then starts the solution load in the background.
+    /// </summary>
+    /// <remarks>
+    /// The pipe accepts connections as soon as this returns. The idle timer starts too, so a host
+    /// that no client ever connects to still exits.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The host was already started.</exception>
+    public Task StartAsync()
+    {
+        if (_acceptLoop is not null)
+            throw new InvalidOperationException("The daemon host is already started.");
+
+        _log.Write($"Starting: solution {_solutionPath}, pipe {_pipeName}, idle timeout {_idleTimeout}");
+        _acceptLoop = AcceptLoopAsync(CreateListener(), _stopping.Token);
+        _initialLoad = RunOnQueueAsync(LoadAsync);
+        lock (_gate)
+            ArmIdleTimer();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Stops listening, closes every connection and completes <see cref="Completion"/>.
+    /// </summary>
+    /// <remarks>
+    /// Never waits for a load in progress, which can take minutes: the workspace is disposed once
+    /// the work already queued has finished.
+    /// </remarks>
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync("disposed");
+        await _completion.Task;
+        _stopping.Dispose();
+    }
+
+    internal Task<DaemonInfo> GetInfoAsync() =>
+        Task.FromResult(new DaemonInfo(
+            PipeNames.ContractVersion, PipeNames.ServerVersion, _solutionPath, Environment.ProcessId, _state));
+
+    internal async Task<string> WaitForInitialLoadAsync()
+    {
+        var load = _initialLoad ?? throw new InvalidOperationException("The daemon host is not started.");
+        return ToLoadResponse(await load);
+    }
+
+    internal Task<string> ReloadAsync() => RunOnQueueAsync(async () => ToLoadResponse(await LoadAsync()));
+
+    internal Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson) =>
+        RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson));
+
+    internal Task<bool> SetDocumentTextAsync(DaemonSession session, string filePath, string text)
+    {
+        if (_state != DaemonLoadState.Loaded)
+            return Task.FromResult(false);
+
+        return RunOnQueueAsync(async () =>
+        {
+            var applied = await _service.SetDocumentTextAsync(filePath, text);
+            if (applied)
+                _overlays.Add(session, filePath);
+            return applied;
+        });
+    }
+
+    internal Task<bool> RestoreDocumentFromDiskAsync(string filePath) =>
+        _state == DaemonLoadState.Loaded ? RunOnQueueAsync(() => RestoreFromDiskAsync(filePath)) : Task.FromResult(false);
+
+    internal Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath) =>
+        _state == DaemonLoadState.Loaded
+            ? RunOnQueueAsync(() => _service.GetDocumentDiagnosticsAsync(filePath))
+            : Task.FromResult<IReadOnlyList<EditorDiagnostic>>([]);
+
+    internal Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character) =>
+        _state == DaemonLoadState.Loaded
+            ? RunOnQueueAsync(() => _service.FindDefinitionsAsync(filePath, line, character))
+            : Task.FromResult<IReadOnlyList<EditorRange>>([]);
+
+    internal Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration) =>
+        _state == DaemonLoadState.Loaded
+            ? RunOnQueueAsync(() => _service.FindReferenceRangesAsync(filePath, line, character, includeDeclaration))
+            : Task.FromResult<IReadOnlyList<EditorRange>>([]);
+
+    // A failed load reaches the client as a RemoteInvocationException with the original message;
+    // its ErrorData is the ToolCallResult, so the front-end can rethrow the matching exception type.
+    private static string ToLoadResponse(ToolCallResult result) =>
+        result.Failure == ToolFailure.None
+            ? result.ResultJson!
+            : throw new LocalRpcException(result.Message) { ErrorData = result };
+
+    private static JsonObject? ParseArguments(string? argumentsJson)
+    {
+        if (argumentsJson is null)
+            return null;
+
+        try
+        {
+            return JsonNode.Parse(argumentsJson)?.AsObject();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            throw ToolArgumentException.Invalid("arguments", typeof(JsonObject), ex);
+        }
+    }
+
+    private NamedPipeServerStream CreateListener() =>
+        new(
+            _pipeName,
+            PipeDirection.InOut,
+            NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+    private async Task AcceptLoopAsync(NamedPipeServerStream listener, CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    await listener.WaitForConnectionAsync(ct);
+                }
+                catch
+                {
+                    await listener.DisposeAsync();
+                    throw;
+                }
+
+                var accepted = listener;
+                try
+                {
+                    listener = CreateListener();
+                }
+                catch
+                {
+                    await accepted.DisposeAsync();
+                    throw;
+                }
+
+                Accept(accepted);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Write($"Listener failed, stopping: {ex}");
+            _ = StopAsync("listener failed");
+        }
+    }
+
+    private void Accept(NamedPipeServerStream pipe)
+    {
+        DaemonSession session;
+        int connected;
+        lock (_gate)
+        {
+            if (_stopped)
+            {
+                pipe.Dispose();
+                return;
+            }
+
+            session = new DaemonSession(this, pipe, ++_lastSessionId);
+            _sessions.Add(session);
+            connected = _sessions.Count;
+            CancelIdleTimer();
+        }
+
+        _log.Write($"Client {session.Id} connected ({connected} connected)");
+        _ = session.Completion.ContinueWith(
+            t =>
+            {
+                _ = t.Exception;
+                OnSessionClosed(session);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default);
+        session.StartListening();
+    }
+
+    private void OnSessionClosed(DaemonSession session)
+    {
+        int connected;
+        lock (_gate)
+        {
+            // A session missing from the list was closed by StopAsync, which handles it.
+            if (!_sessions.Remove(session))
+                return;
+
+            connected = _sessions.Count;
+            if (connected == 0)
+                ArmIdleTimer();
+        }
+
+        session.Dispose();
+        _log.Write($"Client {session.Id} disconnected ({connected} connected)");
+        _ = RunOnQueueAsync(() => ReleaseOverlaysAsync(session))
+            .ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.NotOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    // Caller holds _gate.
+    private void ArmIdleTimer()
+    {
+        CancelIdleTimer();
+        var idle = _idleCts = new CancellationTokenSource();
+        _ = Task.Delay(_idleTimeout, idle.Token).ContinueWith(
+            _ => OnIdle(idle),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion,
+            TaskScheduler.Default);
+    }
+
+    // Caller holds _gate.
+    private void CancelIdleTimer()
+    {
+        _idleCts?.Cancel();
+        _idleCts?.Dispose();
+        _idleCts = null;
+    }
+
+    private void OnIdle(CancellationTokenSource idle)
+    {
+        lock (_gate)
+        {
+            // Cancellation happens under the same lock, so a connect that won the race is seen here.
+            if (idle.IsCancellationRequested || _sessions.Count > 0 || _stopped)
+                return;
+        }
+
+        _ = StopAsync($"idle for {_idleTimeout} with no clients");
+    }
+
+    private async Task StopAsync(string reason)
+    {
+        List<DaemonSession> sessions;
+        lock (_gate)
+        {
+            if (_stopped)
+                return;
+
+            _stopped = true;
+            sessions = [.. _sessions];
+            _sessions.Clear();
+            CancelIdleTimer();
+        }
+
+        _log.Write($"Stopping: {reason}");
+        await _stopping.CancelAsync();
+        if (_acceptLoop is not null)
+            await _acceptLoop;
+
+        foreach (var session in sessions)
+            session.Dispose();
+
+        // Queued after everything already accepted, including a load in progress.
+        _ = _queue.EnqueueAsync(() =>
+        {
+            try
+            {
+                _service.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _log.Write($"Workspace disposal failed: {ex.Message}");
+            }
+
+            return Task.CompletedTask;
+        });
+        _queue.Complete();
+
+        _log.Write("Stopped");
+        _completion.TrySetResult();
+    }
+
+    private Task<T> RunOnQueueAsync<T>(Func<Task<T>> work) => _queue.EnqueueAsync(async () =>
+    {
+        var before = _service.CurrentSolution;
+        try
+        {
+            return await work();
+        }
+        finally
+        {
+            if (!ReferenceEquals(before, _service.CurrentSolution))
+                BroadcastWorkspaceChanged();
+        }
+    });
+
+    private void BroadcastWorkspaceChanged()
+    {
+        List<DaemonSession> sessions;
+        lock (_gate)
+            sessions = [.. _sessions];
+
+        foreach (var session in sessions)
+            session.NotifyWorkspaceChanged();
+    }
+
+    private async Task<ToolCallResult> LoadAsync()
+    {
+        _log.Write($"Loading {_solutionPath}");
+        var started = Stopwatch.GetTimestamp();
+        var arguments = new JsonObject { ["solutionPath"] = _solutionPath };
+        var result = await InvokeToolAsync("roslyn_load_solution", arguments.ToJsonString());
+
+        // The workspace now holds the disk text, so no connection's overlay survives.
+        _overlays.Clear();
+        _state = _service.IsSolutionLoaded ? DaemonLoadState.Loaded : DaemonLoadState.Failed;
+
+        var outcome = result.Failure == ToolFailure.None ? result.ResultJson : $"{result.Failure}: {result.Message}";
+        _log.Write(FormattableString.Invariant($"Load finished: {_state} in {Stopwatch.GetElapsedTime(started).TotalSeconds:F1}s: {outcome}"));
+        return result;
+    }
+
+    private async Task<ToolCallResult> InvokeToolAsync(string name, string? argumentsJson)
+    {
+        try
+        {
+            var arguments = new ToolArguments(ParseArguments(argumentsJson));
+            var result = await _tools.HandleAsync(name, arguments);
+            return new ToolCallResult(JsonSerializer.Serialize(result, ToolJsonOptions));
+        }
+        catch (FileNotFoundException ex)
+        {
+            return new ToolCallResult(null, ToolFailure.FileNotFound, ex.Message);
+        }
+        catch (ToolArgumentException ex)
+        {
+            return new ToolCallResult(null, ToolFailure.InvalidArguments, ex.Message);
+        }
+        catch (OperationCanceledException ex)
+        {
+            return new ToolCallResult(null, ToolFailure.Timeout, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _log.Write($"Tool {name} failed: {ex}");
+            return new ToolCallResult(null, ToolFailure.Other, ex.Message);
+        }
+    }
+
+    private async Task<bool> RestoreFromDiskAsync(string filePath)
+    {
+        _overlays.Remove(filePath);
+        if (!File.Exists(filePath))
+            return false;
+
+        var text = await File.ReadAllTextAsync(filePath);
+        return await _service.SetDocumentTextAsync(filePath, text);
+    }
+
+    private async Task<bool> ReleaseOverlaysAsync(DaemonSession session)
+    {
+        var paths = _overlays.Release(session);
+        foreach (var path in paths)
+            await RestoreFromDiskAsync(path);
+
+        if (paths.Count > 0)
+            _log.Write($"Client {session.Id}: restored {paths.Count} document(s) from disk");
+        return true;
+    }
+}

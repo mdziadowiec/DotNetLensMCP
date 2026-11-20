@@ -16,6 +16,12 @@ public partial class RoslynService
     public bool IsSolutionLoaded => _solution != null;
 
     /// <summary>
+    /// Gets the current solution snapshot, or <see langword="null"/> when none is loaded. Every edit
+    /// replaces it, so a changed reference means the workspace changed.
+    /// </summary>
+    public Solution? CurrentSolution => _solution;
+
+    /// <summary>
     /// Replaces the in-memory text of every document whose path is <paramref name="filePath"/>.
     /// </summary>
     /// <returns><see langword="false"/> when no solution is loaded or no document has that path.</returns>
