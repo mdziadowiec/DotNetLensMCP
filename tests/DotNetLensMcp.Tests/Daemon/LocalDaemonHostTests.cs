@@ -110,6 +110,28 @@ public class LocalDaemonHostTests
     }
 
     [Fact]
+    public async Task SetDocumentText_DoesNotNotifyTheClientThatMadeTheChange()
+    {
+        await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);
+        var loader = await daemon.ConnectAsync();
+        await loader.Service.WaitForInitialLoadAsync();
+
+        // Both connect after the load, so the load's own notification cannot reach either.
+        var aEvents = new RecordingDaemonEvents();
+        var bEvents = new RecordingDaemonEvents();
+        var a = await daemon.ConnectAsync(aEvents);
+        var b = await daemon.ConnectAsync(bEvents);
+        await a.Service.GetInfoAsync();
+        await b.Service.GetInfoAsync();
+        await a.Service.SetDocumentTextAsync(MixedSamplePaths.TestServiceVb, await BrokenTestServiceTextAsync());
+
+        // B's notification is sent in the same broadcast as A's would be, so once B has it, A's has had its chance.
+        (await bEvents.WaitForChangeAsync(EventTimeout)).Should().BeTrue("client B should be told the workspace changed");
+        (await aEvents.WaitForChangeAsync(TimeSpan.FromMilliseconds(500))).Should()
+            .BeFalse("client A made the change and must not get its echo");
+    }
+
+    [Fact]
     public async Task ConnectionClosed_RestoresDiskTextForItsOverlays()
     {
         await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);
