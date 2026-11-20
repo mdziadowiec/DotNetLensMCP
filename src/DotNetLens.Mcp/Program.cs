@@ -14,6 +14,9 @@ catch (InvalidOperationException ex) when (ex.Message.Contains("No instances"))
     return;
 }
 
-// Create and run the MCP server
-using var server = new McpServer();
+// Tool calls run on the solution's shared daemon, unless DOTNET_LENS_IN_PROCESS=1 keeps them in this process.
+// Calls before any solution load run in this process either way.
+using var server = Environment.GetEnvironmentVariable("DOTNET_LENS_IN_PROCESS") == "1"
+    ? new McpServer()
+    : new McpServer(new DaemonToolHost());
 await server.RunAsync();

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Management;
 using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using DotNetLensMcp.Tests.Lsp;
@@ -19,15 +18,14 @@ public class DaemonProcessTests
     private static readonly TimeSpan LoadTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 
-    // A safety net: a daemon that a failed kill leaves behind still exits on its own.
-    private static readonly string[] IdleArguments = ["--idle-minutes", "2"];
+    private static readonly string[] IdleArguments = DaemonProcesses.IdleArguments;
 
     private static string DaemonAssembly { get; } = Path.Combine(AppContext.BaseDirectory, DaemonPaths.DaemonAssemblyFileName);
 
     [Fact]
     public async Task ConnectOrStart_NoDaemon_StartsOneAndLoads()
     {
-        var pipeName = UniquePipeName();
+        var pipeName = DaemonProcesses.UniquePipeName();
         var seen = new HashSet<int>();
         try
         {
@@ -43,14 +41,14 @@ public class DaemonProcessTests
         }
         finally
         {
-            KillDaemons(pipeName, seen);
+            DaemonProcesses.Kill(pipeName, seen);
         }
     }
 
     [Fact]
     public async Task ConnectOrStart_TwoClientsInParallel_ShareOneDaemon()
     {
-        var pipeName = UniquePipeName();
+        var pipeName = DaemonProcesses.UniquePipeName();
         var seen = new HashSet<int>();
         var handles = new List<DaemonHandle>();
         try
@@ -69,20 +67,20 @@ public class DaemonProcessTests
 
             b.ProcessId.Should().Be(a.ProcessId);
             handles.Count(h => h.StartedByThisCall).Should().Be(1, "exactly one call started the daemon that won");
-            FindDaemonProcessIds(pipeName).Should().Equal(a.ProcessId);
+            DaemonProcesses.FindIds(pipeName).Should().Equal(a.ProcessId);
         }
         finally
         {
             foreach (var handle in handles)
                 handle.Dispose();
-            KillDaemons(pipeName, seen);
+            DaemonProcesses.Kill(pipeName, seen);
         }
     }
 
     [Fact]
     public async Task Daemon_SecondInstance_ExitsWithZero()
     {
-        var pipeName = UniquePipeName();
+        var pipeName = DaemonProcesses.UniquePipeName();
         var seen = new HashSet<int>();
         try
         {
@@ -103,14 +101,14 @@ public class DaemonProcessTests
         }
         finally
         {
-            KillDaemons(pipeName, seen);
+            DaemonProcesses.Kill(pipeName, seen);
         }
     }
 
     [Fact]
     public async Task Daemon_DoesNotInheritCallerStdout()
     {
-        var pipeName = UniquePipeName();
+        var pipeName = DaemonProcesses.UniquePipeName();
         var seen = new HashSet<int>();
         try
         {
@@ -137,14 +135,14 @@ public class DaemonProcessTests
         }
         finally
         {
-            KillDaemons(pipeName, seen);
+            DaemonProcesses.Kill(pipeName, seen);
         }
     }
 
     [Fact]
     public async Task ConnectOrStart_DaemonFailsAtStartup_ThrowsWithoutRelaunching()
     {
-        var pipeName = UniquePipeName();
+        var pipeName = DaemonProcesses.UniquePipeName();
         try
         {
             // An invalid argument makes the daemon exit with code 2 before it listens.
@@ -159,7 +157,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            KillDaemons(pipeName, []);
+            DaemonProcesses.Kill(pipeName, []);
         }
     }
 
@@ -171,7 +169,7 @@ public class DaemonProcessTests
         var folder = Path.Combine(Path.GetTempPath(), $"dotnet-lens-test-{Guid.NewGuid():N}");
         var renamed = folder + "-renamed";
         Directory.CreateDirectory(folder);
-        var pipeName = UniquePipeName();
+        var pipeName = DaemonProcesses.UniquePipeName();
         var seen = new HashSet<int>();
         try
         {
@@ -186,7 +184,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            KillDaemons(pipeName, seen);
+            DaemonProcesses.Kill(pipeName, seen);
             foreach (var path in new[] { folder, renamed })
             {
                 if (Directory.Exists(path))
@@ -194,8 +192,6 @@ public class DaemonProcessTests
             }
         }
     }
-
-    private static string UniquePipeName() => $"dotnet-lens-test-{Guid.NewGuid():N}";
 
     private static Process StartDaemonProcess(params string[] arguments)
     {
@@ -211,53 +207,5 @@ public class DaemonProcessTests
             startInfo.ArgumentList.Add(argument);
 
         return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the daemon.");
-    }
-
-    /// <summary>
-    /// Returns the IDs of the daemon processes whose command line names <paramref name="pipeName"/>.
-    /// </summary>
-    private static List<int> FindDaemonProcessIds(string pipeName)
-    {
-        var ids = new List<int>();
-        using var searcher = new ManagementObjectSearcher(
-            $"SELECT ProcessId, CommandLine FROM Win32_Process WHERE CommandLine LIKE '%{pipeName}%'");
-        using var results = searcher.Get();
-        foreach (var process in results)
-        {
-            using (process)
-            {
-                if (process["CommandLine"] is string commandLine
-                    && commandLine.Contains(DaemonPaths.DaemonAssemblyFileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    ids.Add(Convert.ToInt32(process["ProcessId"], System.Globalization.CultureInfo.InvariantCulture));
-                }
-            }
-        }
-
-        return ids;
-    }
-
-    /// <summary>
-    /// Kills the daemons in <paramref name="seen"/> and every other process whose command line runs
-    /// the daemon on <paramref name="pipeName"/>, with their build hosts. Nothing else is touched.
-    /// </summary>
-    private static void KillDaemons(string pipeName, IEnumerable<int> seen)
-    {
-        foreach (var id in seen.Union(FindDaemonProcessIds(pipeName)))
-        {
-            try
-            {
-                using var process = Process.GetProcessById(id);
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit(TimeSpan.FromSeconds(10));
-            }
-            catch (ArgumentException)
-            {
-                // Already gone.
-            }
-            catch (InvalidOperationException)
-            {
-            }
-        }
     }
 }

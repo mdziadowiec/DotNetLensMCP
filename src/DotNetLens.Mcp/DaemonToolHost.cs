@@ -1,0 +1,271 @@
+using System.Text.Json;
+using StreamJsonRpc;
+
+namespace DotNetLensMcp;
+
+/// <summary>
+/// Runs tool calls on the shared daemon of the loaded solution, so that every front-end of that
+/// solution uses one Roslyn workspace.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <c>roslyn_load_solution</c> connects to the solution's daemon, starting it if none runs, and
+/// that daemon serves every later call. Before any load, calls run in this process and give the
+/// same no-solution answers as an in-process server; no daemon starts for them.
+/// </para>
+/// <para>
+/// A daemon failure comes back as the exception an in-process call throws, so the MCP response is
+/// the same. If the daemon goes away, the next call starts or finds a new one, waits for its load
+/// and runs once more.
+/// </para>
+/// <para>
+/// Calls must not overlap; the MCP server runs one request at a time.
+/// </para>
+/// </remarks>
+internal sealed class DaemonToolHost : IToolHost
+{
+    private const string LoadTool = "roslyn_load_solution";
+
+    private static readonly TimeSpan PipeConnectTimeout = TimeSpan.FromSeconds(10);
+
+    // A call that fails on a broken pipe can see the exception before the connection reports closed.
+    private static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(5);
+
+    // The daemon contract's serializer settings (DaemonConnection.CreateRpc).
+    private static readonly JsonSerializerOptions ContractJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private readonly Func<string, CancellationToken, Task<DaemonLink>> _connect;
+    private InProcessToolHost? _inProcess;
+    private DaemonLink? _daemon;
+    private string? _solutionPath;
+
+    /// <summary>
+    /// Creates a host that connects to, or starts, the daemon of each solution it loads.
+    /// </summary>
+    public DaemonToolHost()
+        : this(async (solutionPath, ct) => DaemonLink.From(await DaemonConnector.ConnectOrStartAsync(solutionPath, null, ct)))
+    {
+    }
+
+    /// <summary>
+    /// Creates a host that gets its daemon connections from <paramref name="connect"/>, which
+    /// takes the full solution path.
+    /// </summary>
+    internal DaemonToolHost(Func<string, CancellationToken, Task<DaemonLink>> connect)
+    {
+        _connect = connect;
+    }
+
+    /// <summary>
+    /// Creates a host bound to a daemon that already listens on <paramref name="pipeName"/>. It never
+    /// starts a daemon, and every load reloads that daemon's own solution.
+    /// </summary>
+    internal static DaemonToolHost ForPipe(string pipeName) => new((_, ct) => ConnectToPipeAsync(pipeName, ct));
+
+    private InProcessToolHost InProcess => _inProcess ??= new InProcessToolHost(new RoslynService());
+
+    /// <summary>
+    /// Returns what the current daemon reports about itself, or <see langword="null"/> before the
+    /// first load.
+    /// </summary>
+    internal async Task<DaemonInfo?> GetDaemonInfoAsync() =>
+        _daemon is { } daemon ? await daemon.Service.GetInfoAsync() : null;
+
+    public async Task<object> CallToolAsync(string name, ToolArguments arguments)
+    {
+        if (name == LoadTool)
+            return await LoadAsync(arguments);
+
+        if (_daemon is null)
+            return await InProcess.CallToolAsync(name, arguments);
+
+        return await CallDaemonAsync(name, arguments.ToJsonString());
+    }
+
+    public void Dispose()
+    {
+        _daemon?.Dispose();
+        _inProcess?.Dispose();
+    }
+
+    private async Task<object> LoadAsync(ToolArguments arguments)
+    {
+        var solutionPath = TryLocateSolution(arguments);
+        if (solutionPath is null)
+        {
+            // Bad arguments or no such solution: the in-process handler gives today's answer, the
+            // current daemon stays, and no daemon starts.
+            return await InProcess.CallToolAsync(LoadTool, arguments);
+        }
+
+        var daemon = await ConnectAsync(solutionPath);
+        var json = daemon.StartedByThisCall
+            ? await InvokeAsync(daemon.Service.WaitForInitialLoadAsync)
+            : await InvokeAsync(daemon.Service.ReloadAsync);
+        return ParseResult(json);
+    }
+
+    private static async Task<DaemonLink> ConnectToPipeAsync(string pipeName, CancellationToken ct)
+    {
+        var (service, rpc) = await DaemonConnection.ConnectAsync(pipeName, null, PipeConnectTimeout, ct);
+        var disconnected = rpc.Completion.ContinueWith(
+            static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return new DaemonLink(service, disconnected, StartedByThisCall: false, rpc);
+    }
+
+    private static string? TryLocateSolution(ToolArguments arguments)
+    {
+        try
+        {
+            return SolutionLocator.Find(arguments.RequiredString("solutionPath"), null, null);
+        }
+        catch (Exception ex) when (ex is ToolArgumentException or ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<object> CallDaemonAsync(string name, string? argumentsJson)
+    {
+        var daemon = _daemon!;
+        var result = daemon.Disconnected.IsCompleted ? null : await CallUnlessDisconnectedAsync(daemon, name, argumentsJson);
+        if (result is null)
+        {
+            // The daemon went away: one more try, on a daemon that has loaded the same solution.
+            daemon = await ReconnectAsync();
+            result = await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson));
+        }
+
+        return result.Failure == ToolFailure.None
+            ? ParseResult(result.ResultJson!)
+            : throw ToException(result.Failure, result.Message);
+    }
+
+    /// <summary>
+    /// Runs one tool on <paramref name="daemon"/>, or returns <see langword="null"/> when the call
+    /// failed because the connection closed.
+    /// </summary>
+    private static async Task<ToolCallResult?> CallUnlessDisconnectedAsync(DaemonLink daemon, string name, string? argumentsJson)
+    {
+        try
+        {
+            return await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson));
+        }
+        catch (Exception ex) when (ex is ConnectionLostException or ObjectDisposedException or IOException and not FileNotFoundException)
+        {
+            await Task.WhenAny(daemon.Disconnected, Task.Delay(DisconnectGrace));
+            if (!daemon.Disconnected.IsCompleted)
+                throw;
+
+            return null;
+        }
+    }
+
+    private async Task<DaemonLink> ReconnectAsync()
+    {
+        var daemon = await ConnectAsync(_solutionPath!);
+
+        // A daemon this call started loads the solution at start; one that another front-end
+        // started has loaded it already. Either way, its initial load is the current one.
+        await InvokeAsync(daemon.Service.WaitForInitialLoadAsync);
+        return daemon;
+    }
+
+    /// <summary>
+    /// Connects to the daemon of <paramref name="solutionPath"/>, which becomes the current one.
+    /// </summary>
+    private async Task<DaemonLink> ConnectAsync(string solutionPath)
+    {
+        DaemonLink daemon;
+        try
+        {
+            daemon = await _connect(solutionPath, CancellationToken.None);
+        }
+        catch (FileNotFoundException ex)
+        {
+            // The missing file is the daemon itself; as a FileNotFoundException, the response would
+            // read as if a file the tool was given did not exist.
+            throw new InvalidOperationException(
+                $"{ex.Message} Set DOTNET_LENS_IN_PROCESS=1 to run tools in the MCP server process instead.", ex);
+        }
+
+        var previous = _daemon;
+        _daemon = daemon;
+        _solutionPath = solutionPath;
+        previous?.Dispose();
+        return daemon;
+    }
+
+    // The result is the daemon's JSON, which the MCP server serializes again to the same text.
+    private static object ParseResult(string json) => JsonSerializer.Deserialize<JsonElement>(json);
+
+    private static async Task<T> InvokeAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (RemoteInvocationException ex)
+        {
+            // A failed load carries its ToolCallResult as the error data.
+            var failure = ToFailure(ex.ErrorData) ?? ToFailure(ex.DeserializedErrorData);
+            throw failure is null ? new DaemonToolException(ex.Message, ex) : ToException(failure.Failure, failure.Message ?? ex.Message);
+        }
+    }
+
+    private static ToolCallResult? ToFailure(object? errorData)
+    {
+        var result = errorData switch
+        {
+            ToolCallResult typed => typed,
+            JsonElement { ValueKind: JsonValueKind.Object } element => TryDeserialize(element),
+            _ => null,
+        };
+        return result is { Failure: not ToolFailure.None } ? result : null;
+    }
+
+    private static ToolCallResult? TryDeserialize(JsonElement element)
+    {
+        try
+        {
+            return element.Deserialize<ToolCallResult>(ContractJsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Returns the exception an in-process call would have thrown for <paramref name="failure"/>, so
+    /// the MCP server's error handling gives the same response.
+    /// </summary>
+    private static Exception ToException(ToolFailure failure, string? message) => failure switch
+    {
+        ToolFailure.FileNotFound => new FileNotFoundException(message),
+        ToolFailure.InvalidArguments => new ToolArgumentException(message ?? ""),
+        ToolFailure.Timeout => new OperationCanceledException(message),
+        _ => new DaemonToolException(message ?? "", null),
+    };
+
+    /// <summary>
+    /// A tool failure in the daemon that is none of the specific kinds. It carries the original message.
+    /// </summary>
+    private sealed class DaemonToolException(string message, Exception? innerException) : Exception(message, innerException);
+}
+
+/// <summary>
+/// An open connection to a daemon, however it was made. Disposing it closes the connection; the
+/// daemon keeps running.
+/// </summary>
+/// <param name="Service">The daemon's calls.</param>
+/// <param name="Disconnected">Completes, never faulted, when the connection closes.</param>
+/// <param name="StartedByThisCall">Whether the connection attempt started the daemon.</param>
+/// <param name="Connection">Closes the connection when disposed.</param>
+internal sealed record DaemonLink(IDaemonService Service, Task Disconnected, bool StartedByThisCall, IDisposable Connection) : IDisposable
+{
+    public static DaemonLink From(DaemonHandle handle) =>
+        new(handle.Service, handle.Disconnected, handle.StartedByThisCall, handle);
+
+    public void Dispose() => Connection.Dispose();
+}

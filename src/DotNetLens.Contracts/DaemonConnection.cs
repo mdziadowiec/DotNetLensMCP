@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Text.Json;
 using StreamJsonRpc;
+using StreamJsonRpc.Protocol;
 
 namespace DotNetLensMcp;
 
@@ -14,6 +15,14 @@ public static class DaemonConnection
     /// The JSON-RPC notification that carries <see cref="IDaemonEvents.WorkspaceChanged"/>.
     /// </summary>
     public const string WorkspaceChangedMethod = "workspaceChanged";
+
+    /// <summary>
+    /// The JSON-RPC error code of a failed solution load. Its error data is the
+    /// <see cref="ToolCallResult"/>, which a client reads from
+    /// <see cref="RemoteInvocationException.ErrorData"/>.
+    /// </summary>
+    /// <remarks>Outside the -32768 to -32000 range that JSON-RPC and StreamJsonRpc reserve.</remarks>
+    public const int ToolFailureErrorCode = -31900;
 
     /// <summary>
     /// Connects to the daemon listening on <paramref name="pipeName"/>.
@@ -64,6 +73,16 @@ public static class DaemonConnection
         {
             JsonSerializerOptions = { PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
         };
-        return new JsonRpc(new HeaderDelimitedMessageHandler(stream, stream, formatter));
+        return new DaemonJsonRpc(new HeaderDelimitedMessageHandler(stream, stream, formatter));
+    }
+
+    // Without this, the error data of every remote error is read as CommonErrorData, which drops
+    // the failure kind.
+    private sealed class DaemonJsonRpc(IJsonRpcMessageHandler messageHandler) : JsonRpc(messageHandler)
+    {
+        protected override Type? GetErrorDetailsDataType(JsonRpcError error) =>
+            error.Error?.Code == (JsonRpcErrorCode)ToolFailureErrorCode
+                ? typeof(ToolCallResult)
+                : base.GetErrorDetailsDataType(error);
     }
 }

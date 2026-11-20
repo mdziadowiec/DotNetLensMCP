@@ -10,15 +10,24 @@ public class McpServer : IDisposable
 
     private static readonly string[] LogLevels = { "Debug", "Information", "Warning", "Error" };
 
-    private readonly RoslynService _roslynService;
-    private readonly McpToolCallHandler _toolCallHandler;
+    private readonly IToolHost _host;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly string _logLevel;
 
+    /// <summary>
+    /// Creates a server that runs every tool call in this process.
+    /// </summary>
     public McpServer()
+        : this(new InProcessToolHost(new RoslynService()))
     {
-        _roslynService = new RoslynService();
-        _toolCallHandler = new McpToolCallHandler(_roslynService);
+    }
+
+    /// <summary>
+    /// Creates a server that runs tool calls on <paramref name="host"/> and disposes it.
+    /// </summary>
+    internal McpServer(IToolHost host)
+    {
+        _host = host;
         _logLevel = Environment.GetEnvironmentVariable("ROSLYN_LOG_LEVEL") ?? "Information";
         _jsonOptions = new JsonSerializerOptions
         {
@@ -32,28 +41,18 @@ public class McpServer : IDisposable
     {
         await LogAsync("Information", "Roslyn MCP Server starting...");
 
-        // Auto-load solution from environment variable
-        var solutionPath = Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH");
-        if (!string.IsNullOrEmpty(solutionPath))
+        // Auto-load solution from environment variable (a file, or a directory holding one)
+        var configuredPath = Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH");
+        if (!string.IsNullOrEmpty(configuredPath))
         {
             try
             {
-                // If it's a directory, try to find a .sln or .slnx file
-                if (Directory.Exists(solutionPath))
-                {
-                    var slnFiles = Directory.GetFiles(solutionPath, "*.sln")
-                        .Concat(Directory.GetFiles(solutionPath, "*.slnx"))
-                        .ToArray();
-                    if (slnFiles.Length > 0)
-                    {
-                        solutionPath = slnFiles[0];
-                    }
-                }
-
-                if (File.Exists(solutionPath))
+                var solutionPath = SolutionLocator.Find(null, configuredPath, null);
+                if (solutionPath != null)
                 {
                     await LogAsync("Information", $"Auto-loading solution: {solutionPath}");
-                    await _roslynService.LoadSolutionAsync(solutionPath);
+                    await _host.CallToolAsync(
+                        "roslyn_load_solution", new ToolArguments(new JsonObject { ["solutionPath"] = solutionPath }));
                 }
             }
             catch (Exception ex)
@@ -186,7 +185,7 @@ public class McpServer : IDisposable
 
             var toolArguments = new ToolArguments(arguments);
 
-            var result = await _toolCallHandler.HandleAsync(name, toolArguments);
+            var result = await _host.CallToolAsync(name, toolArguments);
 
             // Wrap result in MCP content format
             var mpcResult = new
@@ -275,5 +274,5 @@ public class McpServer : IDisposable
     }
 
     /// <inheritdoc/>
-    public void Dispose() => _roslynService.Dispose();
+    public void Dispose() => _host.Dispose();
 }

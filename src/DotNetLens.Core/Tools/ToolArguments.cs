@@ -12,6 +12,11 @@ internal sealed class ToolArguments
         _arguments = arguments;
     }
 
+    /// <summary>
+    /// Returns the arguments as a JSON object, or <see langword="null"/> when there are none.
+    /// </summary>
+    internal string? ToJsonString() => _arguments?.ToJsonString();
+
     internal string RequiredString(string name) => RequiredValue<string>(name);
 
     internal int RequiredInt32(string name) => RequiredValue<int>(name);

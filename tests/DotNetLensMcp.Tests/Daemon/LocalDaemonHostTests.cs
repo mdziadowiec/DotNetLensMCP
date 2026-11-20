@@ -165,6 +165,29 @@ public class LocalDaemonHostTests
     }
 
     [Fact]
+    public async Task CallTool_LoadSolution_ReloadsOwnSolutionAndRefusesAnother()
+    {
+        await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);
+        var client = await daemon.ConnectAsync();
+        await client.Service.WaitForInitialLoadAsync();
+        var other = Path.Combine(Path.GetTempPath(), $"dotnet-lens-test-{Guid.NewGuid():N}", "Other.sln");
+
+        var own = await client.Service.CallToolAsync(
+            "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath }.ToJsonString());
+        var refused = await client.Service.CallToolAsync(
+            "roslyn_load_solution", new JsonObject { ["solutionPath"] = other }.ToJsonString());
+
+        own.Failure.Should().Be(ToolFailure.None);
+        JsonNode.Parse(own.ResultJson!)!["success"]!.GetValue<bool>().Should().BeTrue();
+        File.ReadAllLines(DaemonPaths.LogPathFor(daemon.PipeName))
+            .Count(line => line.Contains("Load finished: Loaded", StringComparison.Ordinal))
+            .Should().Be(2, "loading the daemon's own solution is a reload through the host");
+        refused.Failure.Should().Be(ToolFailure.InvalidArguments);
+        refused.Message.Should().Contain(other).And.Contain(MixedSamplePaths.SolutionPath);
+        (await client.Service.GetInfoAsync()).SolutionPath.Should().Be(MixedSamplePaths.SolutionPath);
+    }
+
+    [Fact]
     public async Task Connect_PendingBeforeStart_ServesInitialLoad()
     {
         var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";

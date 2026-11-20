@@ -36,10 +36,16 @@ v1.0.0: Initial public release. 74 AI-optimized Roslyn tools for .NET semantic c
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
+    <!-- MessagePack (via StreamJsonRpc) depends on this MSBuild assembly. Microsoft.Build.Locator requires
+         MSBuild assemblies to load from the SDK, not from bin/ (MSBL001). -->
+    <PackageReference Include="Microsoft.NET.StringTools" Version="17.6.3" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\DotNetLens.Contracts\DotNetLens.Contracts.csproj" />
     <ProjectReference Include="..\DotNetLens.Core\DotNetLens.Core.csproj" />
+    <!-- Ships DotNetLensDaemon.dll next to DotNetLensMcp.dll, where DaemonConnector starts it from. -->
+    <ProjectReference Include="..\DotNetLens.Daemon\DotNetLens.Daemon.csproj" />
   </ItemGroup>
 
   <Target Name="CopyBuildHostAfterPublish" AfterTargets="Publish">

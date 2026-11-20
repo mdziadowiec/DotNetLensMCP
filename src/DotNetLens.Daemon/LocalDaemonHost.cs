@@ -18,6 +18,8 @@ namespace DotNetLensDaemon;
 /// </remarks>
 public sealed class LocalDaemonHost : IAsyncDisposable
 {
+    private const string LoadTool = "roslyn_load_solution";
+
     // Identical to the MCP server's options, so a tool result serializes to the same bytes.
     private static readonly JsonSerializerOptions ToolJsonOptions = new()
     {
@@ -126,8 +128,16 @@ public sealed class LocalDaemonHost : IAsyncDisposable
 
     internal Task<string> ReloadAsync() => RunOnQueueAsync(async () => ToLoadResponse(await LoadAsync()));
 
-    internal Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson) =>
-        RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson));
+    internal Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson)
+    {
+        if (name != LoadTool)
+            return RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson));
+
+        // One daemon serves one solution. Loading it again is a reload through LoadAsync, which also
+        // clears the overlays and updates the state; loading another would repoint every client.
+        var refusal = RefuseOtherSolution(argumentsJson);
+        return refusal is null ? RunOnQueueAsync(LoadAsync) : Task.FromResult(refusal);
+    }
 
     internal Task<bool> SetDocumentTextAsync(DaemonSession session, string filePath, string text)
     {
@@ -166,7 +176,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     private static string ToLoadResponse(ToolCallResult result) =>
         result.Failure == ToolFailure.None
             ? result.ResultJson!
-            : throw new LocalRpcException(result.Message) { ErrorData = result };
+            : throw new LocalRpcException(result.Message) { ErrorCode = DaemonConnection.ToolFailureErrorCode, ErrorData = result };
 
     private static JsonObject? ParseArguments(string? argumentsJson)
     {
@@ -180,6 +190,40 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             throw ToolArgumentException.Invalid("arguments", typeof(JsonObject), ex);
+        }
+    }
+
+    private ToolCallResult? RefuseOtherSolution(string? argumentsJson)
+    {
+        string requested;
+        try
+        {
+            requested = new ToolArguments(ParseArguments(argumentsJson)).RequiredString("solutionPath");
+        }
+        catch (ToolArgumentException ex)
+        {
+            return new ToolCallResult(null, ToolFailure.InvalidArguments, ex.Message);
+        }
+
+        return IsOwnSolution(requested)
+            ? null
+            : new ToolCallResult(
+                null,
+                ToolFailure.InvalidArguments,
+                $"Invalid params: this daemon serves {_solutionPath} and cannot load {requested}. Use the daemon of that solution instead.");
+    }
+
+    // The same normalization as PipeNames.For: a full path, case-insensitive on Windows.
+    private bool IsOwnSolution(string path)
+    {
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(Path.GetFullPath(path), _solutionPath, comparison);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
         }
     }
 
@@ -394,7 +438,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         _log.Write($"Loading {_solutionPath}");
         var started = Stopwatch.GetTimestamp();
         var arguments = new JsonObject { ["solutionPath"] = _solutionPath };
-        var result = await InvokeToolAsync("roslyn_load_solution", arguments.ToJsonString());
+        var result = await InvokeToolAsync(LoadTool, arguments.ToJsonString());
 
         // The workspace now holds the disk text, so no connection's overlay survives.
         _overlays.Clear();
