@@ -6,13 +6,15 @@
 .DESCRIPTION
     Builds src/DotNetLens.Lsp (Release), copies tests/DotNetLensMcp.Tests/TestSolutions/MixedSample
     to <OutDir>/work, generates <OutDir>/plugin/.claude-plugin/plugin.json pointing at the built
-    DotNetLensLsp.dll, validates it, and runs `claude -p` in <OutDir>/work.
+    DotNetLensLsp.dll, validates it, and runs `claude -p` in <OutDir>/work. At the end it stops the
+    DotNetLens daemon that the LSP front-end started for <OutDir>/work, and no other.
 
     Evidence written to <OutDir>:
       lsp.log           every LSP message in both directions (written by the server)
       transcript.jsonl  the session as stream-json (no context attachments)
       session.jsonl     the session's own transcript, which includes the `diagnostics` attachments
       stderr.txt        claude's stderr
+      daemon.log        the log of the daemon the LSP front-end started, which the script stops at the end
 
     Every path is computed from this script's location, so nothing machine-specific is committed.
 
@@ -46,6 +48,8 @@ if (-not (Test-Path $lspDll)) { throw "LSP server not found at $lspDll." }
 
 if (Test-Path $OutDir) { Remove-Item $OutDir -Recurse -Force }
 New-Item -ItemType Directory -Force $work, (Join-Path $pluginDir '.claude-plugin') | Out-Null
+# The long form of the path (no 8.3 names), as the session and its daemon see it.
+$work = (Get-Item $work).FullName
 
 Get-ChildItem $sample -Recurse -File |
     Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' } |
@@ -88,6 +92,22 @@ try {
 }
 finally {
     Pop-Location
+
+    # The LSP front-end starts a detached daemon for the copied solution, which would otherwise
+    # outlive the session by its idle timeout and lock the build output. Stop only daemons whose
+    # command line names this probe's work folder; keep their logs with the evidence.
+    $daemons = @(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" |
+        Where-Object { $_.CommandLine -like '*DotNetLensDaemon*' -and $_.CommandLine -like "*$work*" })
+    foreach ($daemon in $daemons) {
+        $daemonLog = $null
+        if ($daemon.CommandLine -match '--pipe\s+"?([^"\s]+)') {
+            $daemonLog = Join-Path ([IO.Path]::GetTempPath()) "dotnet-lens-daemon\$($Matches[1]).log"
+        }
+        Stop-Process -Id $daemon.ProcessId -Force -ErrorAction SilentlyContinue
+        Write-Host "Stopped the probe's daemon (pid $($daemon.ProcessId))"
+        if ($daemonLog -and (Test-Path $daemonLog)) { Copy-Item $daemonLog (Join-Path $OutDir 'daemon.log') }
+    }
+    if ($daemons.Count -eq 0) { Write-Host 'No daemon of this probe was running' }
 }
 
 # stream-json omits context attachments, and diagnostics reach the model as attachments,

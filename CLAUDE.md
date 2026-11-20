@@ -30,7 +30,9 @@
 | `Directory.Build.props`              | Shared MSBuild properties for every `src/` project (`<Version>`, TFM, LangVersion, `RoslynVersion`, Source Link) |
 | `DotNetLens.Core/`                   | Library project: Roslyn workspace and all analysis code. No MCP types |
 | `DotNetLens.Mcp/`                    | Exe project: MCP front-end. Assembly/package/tool name stay `DotNetLensMcp` / `dotnetlens` |
-| `DotNetLens.Lsp/`                    | Exe project (experimental, M2 spike): LSP stdio front-end on Core; assembly `DotNetLensLsp`; not packed or published, not counted in the 74 tools |
+| `DotNetLens.Contracts/`              | Library project: front-end/daemon contract (`IDaemonService`, `IDaemonEvents`, DTOs, `ContractVersion`), `PipeNames`, `DaemonConnector` (connect-or-start), `DaemonLauncher` (detached spawn), `DaemonPaths`. No Roslyn reference |
+| `DotNetLens.Daemon/`                 | Exe project: shared daemon, assembly `DotNetLensDaemon`. One Roslyn workspace per solution served over a named pipe; one FIFO `RequestQueue`; per-connection overlays (`OverlayTracker`); log at `%TEMP%/dotnet-lens-daemon/<pipe>.log`. Not packable on its own; ships inside the `DotNetLensMcp` package |
+| `DotNetLens.Lsp/`                    | Exe project (experimental): LSP stdio front-end on the shared daemon; its code uses only Contracts (no Roslyn); assembly `DotNetLensLsp`; not packed or published, not counted in the 74 tools |
 | `DotNetLens.Core/RoslynService.cs`   | Workspace core, language helpers, compilation cache, source-generator handling |
 | `DotNetLens.Core/RoslynService/Language/`        | C#/VB strategy-pattern implementations; language-specific helpers   |
 | `DotNetLens.Core/RoslynService/Navigation/`      | Symbol navigation — C#+VB                                           |
@@ -43,11 +45,12 @@
 | `DotNetLens.Core/RoslynService/Discovery/`       | Attributes, DI, reflection, packages, source generators             |
 | `DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
 | `DotNetLens.Core/RoslynService/Decompilation/`   | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
-| `DotNetLens.Core/RoslynService/Editor/`         | Typed editor API for the LSP front-end (DTO records, no MCP or LSP types) |
-| `DotNetLens.Core/FileUri.cs`, `SolutionLocator.cs` | URI ↔ path conversion; deterministic solution discovery |
+| `DotNetLens.Core/RoslynService/Editor/`         | Typed editor API that the daemon serves to the LSP front-end (DTO records in Contracts, no MCP or LSP types) |
+| `DotNetLens.Core/Tools/McpToolCallHandler.cs`, `ToolArguments.cs` | Tool routing and argument mapping; shared by `InProcessToolHost` and the daemon |
+| `DotNetLens.Contracts/FileUri.cs`, `SolutionLocator.cs` | URI ↔ path conversion; deterministic solution discovery (a folder: most projects wins) |
 | `DotNetLens.Mcp/McpServer.cs`        | MCP protocol loop and JSON-RPC handling                             |
 | `DotNetLens.Mcp/ToolCatalog.cs`      | Tool definitions and input schemas                                  |
-| `DotNetLens.Mcp/McpToolCallHandler.cs` | Tool routing and argument mapping                                   |
+| `DotNetLens.Mcp/IToolHost.cs`, `InProcessToolHost.cs`, `DaemonToolHost.cs` | Where tool calls run: on the daemon (default; reconnects, retries a call once if the daemon was already gone) or in-process (`DOTNET_LENS_IN_PROCESS=1`) |
 | `DotNetLens.Core/ErrorCodes.cs`      | Structured error code constants                                     |
 
 ---
@@ -77,8 +80,12 @@ What typically needs updating:
 
 | Layer                | File(s)                                       | Responsibility                                                       |
 | -------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
-| MCP tool dispatch    | `DotNetLens.Mcp/McpServer.cs`                 | Receives tool calls, routes to service, holds tool descriptions      |
-| LSP front-end        | `DotNetLens.Lsp/LspHandlers.cs`               | LSP document sync, publishDiagnostics, definition, references; one request queue |
+| MCP tool dispatch    | `DotNetLens.Mcp/McpServer.cs`                 | Receives tool calls, hands them to an `IToolHost`, holds tool descriptions |
+| Tool hosts           | `DotNetLens.Mcp/DaemonToolHost.cs`, `InProcessToolHost.cs` | Run tool calls on the shared daemon (default) or in-process; no-solution calls always in-process |
+| Tool routing         | `DotNetLens.Core/Tools/McpToolCallHandler.cs` | Maps tool name and arguments to `RoslynService`; same code in-process and in the daemon |
+| LSP front-end        | `DotNetLens.Lsp/LspHandlers.cs`               | LSP document sync, publishDiagnostics, definition, references; one request queue; calls the daemon; resends open buffers on `documentsReset` |
+| Front-end/daemon contract | `DotNetLens.Contracts/IDaemonService.cs`, `DaemonConnector.cs` | Typed pipe contract (generic tool call + editor calls); connect-or-start one daemon per pipe name |
+| Shared daemon        | `DotNetLens.Daemon/LocalDaemonHost.cs`, `DaemonSession.cs` | Pipe server, one FIFO queue for all clients, per-connection overlays, idle exit, `workspaceChanged` / `documentsReset` notifications |
 | Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
 | Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.csproj`, file watcher, incremental sync               |
 
@@ -114,6 +121,8 @@ Version information lives in two files, one fact each:
 
 - `src/Directory.Build.props` — `<Version>`, the single product version. It stamps every `src/` assembly, so `roslyn_health_check` (DotNetLens.Core) and MCP `initialize` (DotNetLensMcp) agree
 - `src/DotNetLens.Mcp/DotNetLens.Mcp.csproj` — `<PackageReleaseNotes>`
+
+The version is also part of the daemon pipe name (`dotnet-lens-{hash}-c{ContractVersion}-v{Version}`), so every version bump isolates new front-ends from daemons of the old build. Raise `PipeNames.ContractVersion` in `DotNetLens.Contracts` only when a change to `IDaemonService` / `IDaemonEvents` breaks older peers.
 
 `origin` is the fork's public GitHub repo, but its workflows (`.github/workflows/`) run only on a GitHub release or a manual dispatch, and they still point to the old `src/DotNetLensMpc.csproj` path. Pushing does not publish anything. Publish manually.
 
@@ -156,7 +165,22 @@ All  tests should pass.
 dotnet pack src/DotNetLens.Mcp/DotNetLens.Mcp.csproj --configuration Release --no-build --output ./artifacts
 ```
 
-Produces `artifacts/DotNetLensMcp.<version>.nupkg` and `.snupkg`.
+Produces `artifacts/DotNetLensMcp.<version>.nupkg` and `.snupkg`. The package must contain, under `tools/net10.0/any/`, `DotNetLensDaemon.dll`, `.runtimeconfig.json` and `.deps.json` (the `PublishDaemonDepsFile` target adds the deps file) and `BuildHost-netcore/`. The same holds for a `dotnet publish` folder.
+
+**Replacing a live `publish/` folder**
+
+Running daemons lock the folder they started from, and they outlive the Claude Code sessions that started them (up to 10 idle minutes). Before you rename, delete or overwrite a `publish/` folder:
+
+1. Close every Claude Code session that uses it.
+2. Find the daemons: `dotnet.exe` processes whose command line contains `DotNetLensDaemon`. Stop only the ones whose command line points into that `publish/` folder.
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" |
+    Where-Object CommandLine -like '*DotNetLensDaemon*' |
+    Select-Object ProcessId, CommandLine
+```
+
+3. Swap the folder, then check in a new session that `roslyn_health_check` reports the new `serverVersion`.
 
 **5. Push to NuGet.org (optional, ask user)**
 

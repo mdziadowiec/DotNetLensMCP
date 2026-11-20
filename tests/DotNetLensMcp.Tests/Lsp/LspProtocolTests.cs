@@ -32,7 +32,8 @@ public class LspProtocolTests
 
         var serverInfo = result.GetProperty("serverInfo");
         serverInfo.GetProperty("name").GetString().Should().Be("dotnet-lens-lsp");
-        serverInfo.GetProperty("version").GetString().Should().Be("1.0.4");
+        // The one product version from Directory.Build.props, as the daemon pipe name uses it.
+        serverInfo.GetProperty("version").GetString().Should().Be(PipeNames.ServerVersion);
     }
 
     [Fact]

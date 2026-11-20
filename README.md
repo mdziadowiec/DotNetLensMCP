@@ -19,6 +19,7 @@ Built for AI coding agents — provides compiler-accurate code understanding tha
 - **ILSpy decompilation** — Browse IL bytecode and external assembly APIs without access to source
 - **Preview mode** — Inspect refactoring changes before applying them
 - **Batch operations** — Multiple lookups in one call to reduce context usage
+- **Shared daemon** — One Roslyn workspace per solution, shared by every Claude Code session and the experimental LSP front-end; see [Shared Daemon](#shared-daemon)
 - **Structured responses** — Consistent `success/error/data` format with `suggestedNextTools` to chain tools efficiently
 
 ## Why Use This with Claude Code?
@@ -75,20 +76,76 @@ Run with:
 dotnet publish/DotNetLensMcp.dll
 ```
 
+The publish folder also holds `DotNetLensDaemon.dll`, the [shared daemon](#shared-daemon) that the MCP server starts when it loads a solution.
+
 > For the upstream NuGet/npm packages (`dotnet tool install -g SharpLensMcp` / `npx -y sharplens-mcp`), see the [original sharplens-mcp repository](https://github.com/pzalutski-pixel/sharplens-mcp). Those packages do not include VB.NET support.
 
 ## Configuration
 
 | Environment Variable | Description | Default |
 |---------------------|-------------|---------|
-| `DOTNET_SOLUTION_PATH` | Path to `.sln` or `.slnx` file to auto-load on startup | None (must call `load_solution`) |
+| `DOTNET_SOLUTION_PATH` | Path to a `.sln` or `.slnx` file, or to a folder that holds one, to auto-load on startup. In a folder, the solution with the most projects wins | None (must call `load_solution`) |
 | `DOTNETLENS_ABSOLUTE_PATHS` | Use absolute paths instead of relative | `false` (relative paths save tokens) |
 | `ROSLYN_LOG_LEVEL` | Logging verbosity: `Trace`, `Debug`, `Information`, `Warning`, `Error` | `Information` |
 | `ROSLYN_TIMEOUT_SECONDS` | Timeout for long-running Roslyn operations (compilation, reference search); returns a structured `TIMEOUT` error when exceeded | `30` |
 | `ROSLYN_MAX_DIAGNOSTICS` | Maximum diagnostics to return | `100` |
 | `ROSLYN_ENABLE_SEMANTIC_CACHE` | Enable semantic model caching | `true` (set to `false` to disable) |
+| `DOTNET_LENS_IN_PROCESS` | Set to `1` to run every tool in the MCP server process instead of on the [shared daemon](#shared-daemon) | Not set (daemon mode) |
+| `DOTNET_LENS_DAEMON_IDLE_MINUTES` | Minutes the daemon stays alive with no connected clients | `10` |
+| `DOTNET_LENS_DAEMON_PATH` | The `DotNetLensDaemon.dll` to start, or the folder that holds it | The folder of the front-end |
 
 If `DOTNET_SOLUTION_PATH` is not set, you must call the `load_solution` tool before using other tools.
+
+In daemon mode, the daemon reads `DOTNETLENS_ABSOLUTE_PATHS`, `ROSLYN_TIMEOUT_SECONDS`, `ROSLYN_MAX_DIAGNOSTICS` and `ROSLYN_ENABLE_SEMANTIC_CACHE` from the environment of the front-end that started it. See [Shared Daemon](#shared-daemon).
+
+## Shared Daemon
+
+From version 1.1.0, the Roslyn workspace runs in a separate process, `DotNetLensDaemon`, not in the MCP server. There is one daemon per solution and server version. Every front-end that works on that solution connects to it over a named pipe: the MCP server of each Claude Code session, and the experimental LSP front-end. The solution loads once, and all front-ends see the same workspace.
+
+### Lifetime
+
+- Nothing starts a daemon at session start. A daemon starts when a front-end first needs it:
+  - on `roslyn_load_solution`;
+  - on the auto-load from `DOTNET_SOLUTION_PATH`;
+  - on the LSP front-end's `initialized` notification.
+- Tool calls made before a solution is loaded, such as `health_check`, run in the MCP server and do not start a daemon.
+- The daemon is detached, so it outlives the session that started it. It exits after 10 minutes with no connected clients. Set another timeout with `DOTNET_LENS_DAEMON_IDLE_MINUTES`, or with the daemon's `--idle-minutes` argument.
+- The pipe name is `dotnet-lens-{hash}-c{contract}-v{version}`. The hash comes from the full solution path. Because the name contains the server version, a front-end never talks to a daemon from another build. An old daemon exits after its idle timeout.
+- `DOTNET_LENS_IN_PROCESS=1` turns the daemon off for the MCP server. Every tool then runs in the MCP server process, as before 1.1.0. The LSP front-end always uses the daemon.
+- `DOTNET_LENS_DAEMON_PATH` names the `DotNetLensDaemon.dll` to start, or its folder. By default, a front-end starts the daemon from its own folder.
+
+### Environment
+
+The daemon inherits the environment of the front-end that started it. Front-ends that connect later do not change it. Give every front-end of a solution the same `ROSLYN_TIMEOUT_SECONDS`, `ROSLYN_MAX_DIAGNOSTICS`, `ROSLYN_ENABLE_SEMANTIC_CACHE` and `DOTNETLENS_ABSOLUTE_PATHS`. For example, if two sessions set different values of `ROSLYN_TIMEOUT_SECONDS`, the daemon enforces the value of the session that started it, and the `TIMEOUT` error in the other session names its own value.
+
+### Log
+
+The daemon never writes to stdout. It logs its start, solution loads, client connects and disconnects, the idle exit and errors to `%TEMP%/dotnet-lens-daemon/<pipe>.log`, where `<pipe>` is the pipe name.
+
+### When the daemon stops
+
+- If the daemon exited or was killed before a tool call, the call starts a new daemon, waits until the daemon loads the same solution, and then runs. The call is retried once.
+- A call that was running when the daemon stopped is not run again, because it may already have changed files. It returns an error that says the connection was lost during the call and that its outcome is unknown. The next call reconnects.
+- The new daemon reads every file from disk. Run `roslyn_sync_documents` again if you need it.
+
+### Differences from in-process mode
+
+- **Load path.** In daemon mode, `roslyn_load_solution` resolves a relative path, or a folder, to the full path of the solution. For a folder, it picks the solution with the most projects. The response shows the full path.
+- **Auto-load from a folder.** When `DOTNET_SOLUTION_PATH` is a folder, the auto-load picks the `.sln` or `.slnx` with the most projects. Ties go to the first path in ordinal order. Before 1.1.0, it took the first `.sln` file. This applies in both modes.
+- **Reload.** `roslyn_load_solution` on a running daemon reloads the solution. The reload drops the unsaved editor text that LSP clients sent, and the LSP front-end then sends its open buffers again. Until it does, MCP tools can see the disk text of a file that has unsaved changes in the editor.
+- **Closed editor sessions.** When an LSP session ends, the daemon reads each file whose unsaved text that session sent from disk again.
+
+### Stopping daemons
+
+A running daemon locks the files in the folder it started from. Stop it before you replace or delete that folder, for example a `publish/` folder. Daemons are `dotnet.exe` processes whose command line contains `DotNetLensDaemon`:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" |
+    Where-Object CommandLine -like '*DotNetLensDaemon*' |
+    Select-Object ProcessId, CommandLine
+```
+
+The command line also shows the solution (`--solution`) and the pipe (`--pipe`) of each daemon.
 
 ## Claude Code Setup
 
@@ -288,21 +345,31 @@ sync_documents()
 ## Architecture
 
 ```
-MCP Client (AI Agent)
-        | stdin/stdout (JSON-RPC 2.0)
-        v
-   DotNetLensMcp
-   - Protocol handling
-   - 74 AI-optimized tools
-   - VB.NET language guards
-        |
-        v
-Microsoft.CodeAnalysis (Roslyn)
-  - MSBuildWorkspace
-  - Microsoft.CodeAnalysis.CSharp
-  - Microsoft.CodeAnalysis.VisualBasic   ← VB.NET support
-  - SemanticModel / SymbolFinder
+MCP Client (AI Agent)                   LSP Client (editor, Claude Code)
+        | stdin/stdout (JSON-RPC 2.0)           | stdin/stdout (LSP)
+        v                                       v
+   DotNetLensMcp                           DotNetLensLsp (experimental)
+   - MCP protocol handling                 - Document sync, diagnostics,
+   - 74-tool catalog                         definition, references
+   - No-solution answers in-process        - No Roslyn reference
+        |                                       |
+        +------ named pipe (StreamJsonRpc) -----+
+                          |  one pipe per solution and server version
+                          v
+                  DotNetLensDaemon
+                  - One FIFO request queue for every client
+                  - 74 tools (McpToolCallHandler), VB.NET language guards
+                  - Unsaved editor text per client
+                          |
+                          v
+             Microsoft.CodeAnalysis (Roslyn)
+               - MSBuildWorkspace
+               - Microsoft.CodeAnalysis.CSharp
+               - Microsoft.CodeAnalysis.VisualBasic   ← VB.NET support
+               - SemanticModel / SymbolFinder
 ```
+
+With `DOTNET_LENS_IN_PROCESS=1`, `DotNetLensMcp` runs the tools on its own Roslyn workspace and starts no daemon. See [Shared Daemon](#shared-daemon).
 
 ## Development
 
@@ -313,7 +380,9 @@ Microsoft.CodeAnalysis (Roslyn)
 | `src/Directory.Build.props` | Shared MSBuild properties for the `src/` projects (product `<Version>`, TFM, language version, Roslyn version, Source Link) |
 | `src/DotNetLens.Core/` | Library: Roslyn workspace and all analysis code (`DotNetLens.Core.csproj`) |
 | `src/DotNetLens.Mcp/` | Executable: MCP front-end; builds `DotNetLensMcp.dll` and the `dotnetlens` tool (`DotNetLens.Mcp.csproj`, holds the release notes) |
-| `src/DotNetLens.Lsp/` | Executable (experimental, not packed or published): LSP stdio front-end that serves C#/VB diagnostics, go-to-definition and find-references from the same Roslyn workspace; builds `DotNetLensLsp.dll`. Not part of the 74 MCP tools |
+| `src/DotNetLens.Contracts/` | Library: the front-end/daemon contract (`IDaemonService`, `IDaemonEvents`, DTOs), pipe names, daemon connect-or-start (`DaemonConnector`) and detached launch (`DaemonLauncher`), log path. No Roslyn reference |
+| `src/DotNetLens.Daemon/` | Executable: the shared daemon, `DotNetLensDaemon.dll`. Holds one Roslyn workspace per solution and serves it to every front-end over a named pipe, on one FIFO request queue; tracks each client's unsaved editor text. Ships next to `DotNetLensMcp.dll` and `DotNetLensLsp.dll` |
+| `src/DotNetLens.Lsp/` | Executable (experimental, not packed or published): LSP stdio front-end that serves C#/VB diagnostics, go-to-definition and find-references from the shared daemon. Its code uses only `DotNetLens.Contracts`, not Roslyn; builds `DotNetLensLsp.dll`. Not part of the 74 MCP tools |
 | `src/DotNetLens.Core/RoslynService.cs` | Core workspace service, language helpers, compilation cache, source-generator handling |
 | `src/DotNetLens.Core/RoslynService/Language/` | C#/VB strategy-pattern implementations; language-specific helpers |
 | `src/DotNetLens.Core/RoslynService/Navigation/` | Symbol navigation tools (C#+VB) |
@@ -326,12 +395,13 @@ Microsoft.CodeAnalysis (Roslyn)
 | `src/DotNetLens.Core/RoslynService/Discovery/` | Discovery tools for attributes, DI, reflection, packages, and source generators |
 | `src/DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
 | `src/DotNetLens.Core/RoslynService/Decompilation/` | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
-| `src/DotNetLens.Core/RoslynService/Editor/` | Typed, protocol-neutral editor API used by the LSP front-end (set document text, diagnostics, definitions, references) |
-| `src/DotNetLens.Core/FileUri.cs`, `SolutionLocator.cs` | `file:` URI ↔ path conversion; deterministic solution discovery for front-ends |
+| `src/DotNetLens.Core/RoslynService/Editor/` | Typed, protocol-neutral editor API (set document text, diagnostics, definitions, references) that the daemon serves to the LSP front-end |
+| `src/DotNetLens.Core/Tools/McpToolCallHandler.cs`, `ToolArguments.cs` | Tool routing and argument mapping, shared by the in-process host and the daemon |
+| `src/DotNetLens.Contracts/FileUri.cs`, `SolutionLocator.cs` | `file:` URI ↔ path conversion; deterministic solution discovery for front-ends |
 | `src/DotNetLens.Mcp/McpServer.cs` | MCP protocol loop and JSON-RPC handling |
 | `src/DotNetLens.Mcp/ToolCatalog.cs` | MCP tool definitions and input schemas |
-| `src/DotNetLens.Mcp/McpToolCallHandler.cs` | Tool routing and argument mapping |
-| `tools/lsp-probe/Invoke-LspProbe.ps1` | Runs a headless Claude Code session with the LSP server as a dev plugin and keeps the wire log and transcripts |
+| `src/DotNetLens.Mcp/IToolHost.cs`, `InProcessToolHost.cs`, `DaemonToolHost.cs` | Where MCP tool calls run: on the shared daemon (default; reconnects when the daemon stops), or in the MCP server process (`DOTNET_LENS_IN_PROCESS=1`) |
+| `tools/lsp-probe/Invoke-LspProbe.ps1` | Runs a headless Claude Code session with the LSP server as a dev plugin and keeps the wire log, the transcripts and the daemon log; stops the daemon it started at the end |
 | `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`) |
 
 ### Adding New Tools
@@ -356,7 +426,7 @@ public async Task<object> YourToolAsync(string filePath, int? param = null)
 
 2. **Add tool definition** to `src/DotNetLens.Mcp/ToolCatalog.cs`
 
-3. **Add routing** in `src/DotNetLens.Mcp/McpToolCallHandler.cs`
+3. **Add routing** in `src/DotNetLens.Core/Tools/McpToolCallHandler.cs`. The in-process host and the daemon both route through it, so the tool works in both modes
 
 4. **Write tests** — add a VB.NET variant in `tests/DotNetLensMcp.Tests/VbNetTests.cs` if the tool should support VB.NET, or assert `VB_NOT_SUPPORTED` if it should not. `ToolCatalogTests` verifies catalog entries are routed.
 
