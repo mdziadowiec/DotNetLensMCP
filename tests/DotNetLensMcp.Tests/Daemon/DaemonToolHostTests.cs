@@ -80,6 +80,93 @@ public class DaemonToolHostTests
     }
 
     [Fact]
+    public async Task ToolCalls_RelativeFilePaths_ResolveAgainstFrontEndDirectory()
+    {
+        var pipeName = DaemonProcesses.UniquePipeName();
+        var seen = new HashSet<int>();
+        var solutionFolder = Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!;
+        var relativeFile = Path.GetRelativePath(solutionFolder, MixedSamplePaths.TestServiceVb);
+        var originalDirectory = Environment.CurrentDirectory;
+        try
+        {
+            using var inProcess = new McpServer();
+            using var host = CreateHost(pipeName);
+            using var viaDaemon = new McpServer(host);
+            var load = ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath });
+            await inProcess.HandleRequestAsync(load);
+            await viaDaemon.HandleRequestAsync(load);
+            seen.Add((await host.GetDaemonInfoAsync())!.ProcessId);
+            string[] requests =
+            [
+                ToolCall(2, "roslyn_get_diagnostics", new JsonObject { ["filePath"] = relativeFile }),
+                ToolCall(3, "roslyn_get_file_overview", new JsonObject { ["filePath"] = relativeFile }),
+                ToolCall(4, "roslyn_validate_code", new JsonObject
+                {
+                    ["code"] = "Dim x As Integer = 1",
+                    ["contextFilePath"] = relativeFile,
+                }),
+            ];
+
+            var responses = new List<string>();
+            foreach (var request in requests)
+            {
+                // The working directory belongs to the whole test process, so it is changed only
+                // for the two calls.
+                string expected, actual;
+                Environment.CurrentDirectory = solutionFolder;
+                try
+                {
+                    expected = Serialize(await inProcess.HandleRequestAsync(request));
+                    actual = Serialize(await viaDaemon.HandleRequestAsync(request));
+                }
+                finally
+                {
+                    Environment.CurrentDirectory = originalDirectory;
+                }
+
+                AssertSameResponse(actual, expected, request);
+                responses.Add(actual);
+            }
+
+            foreach (var response in responses)
+                ResultText(response)["success"]!.GetValue<bool>().Should().BeTrue(response);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            DaemonProcesses.Kill(pipeName, seen);
+        }
+    }
+
+    [Fact]
+    public void ResolvePathArguments_ChangesOnlyRelativeFilePaths()
+    {
+        var workingDirectory = Path.Combine(Path.GetTempPath(), "dotnet-lens-cwd");
+        var absolute = Path.Combine(Path.GetTempPath(), "Absolute.cs");
+        var arguments = new JsonObject
+        {
+            ["filePath"] = Path.Combine("src", "Foo.cs"),
+            ["contextFilePath"] = absolute,
+            ["filePaths"] = new JsonArray("src/Bar.cs"),
+            ["projectPath"] = "src/App.csproj",
+            ["scope"] = "file:Foo.cs",
+            ["line"] = 3,
+        }.ToJsonString();
+
+        var resolved = JsonNode.Parse(DaemonToolHost.ResolvePathArguments(arguments, workingDirectory)!)!;
+
+        resolved["filePath"]!.GetValue<string>().Should().Be(Path.Combine(workingDirectory, "src", "Foo.cs"));
+        resolved["contextFilePath"]!.GetValue<string>().Should().Be(absolute);
+        resolved["filePaths"]![0]!.GetValue<string>().Should().Be("src/Bar.cs", "sync_documents resolves it against the solution folder");
+        resolved["projectPath"]!.GetValue<string>().Should().Be("src/App.csproj");
+        resolved["scope"]!.GetValue<string>().Should().Be("file:Foo.cs");
+        resolved["line"]!.GetValue<int>().Should().Be(3);
+        DaemonToolHost.ResolvePathArguments(null, workingDirectory).Should().BeNull();
+        foreach (var unchanged in new[] { """{"filePath":""}""", """{"filePath":42}""", """{"line":1}""" })
+            DaemonToolHost.ResolvePathArguments(unchanged, workingDirectory).Should().Be(unchanged);
+    }
+
+    [Fact]
     public async Task NoSolution_ToolCallsMatchInProcess()
     {
         var pipeName = DaemonProcesses.UniquePipeName();

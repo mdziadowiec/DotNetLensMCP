@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using StreamJsonRpc;
 
 namespace DotNetLensMcp;
@@ -30,6 +31,9 @@ namespace DotNetLensMcp;
 internal sealed class DaemonToolHost : IToolHost
 {
     private const string LoadTool = "roslyn_load_solution";
+
+    // The tool arguments that name a file relative to the working directory (ToolCatalog schemas).
+    private static readonly string[] WorkingDirectoryPathArguments = ["filePath", "contextFilePath"];
 
     private static readonly TimeSpan PipeConnectTimeout = TimeSpan.FromSeconds(10);
 
@@ -85,7 +89,60 @@ internal sealed class DaemonToolHost : IToolHost
         if (_daemon is null)
             return await InProcess.CallToolAsync(name, arguments);
 
-        return await CallDaemonAsync(name, arguments.ToJsonString());
+        return await CallDaemonAsync(name, ResolvePathArguments(arguments.ToJsonString(), Environment.CurrentDirectory));
+    }
+
+    /// <summary>
+    /// Makes every relative file path argument absolute against <paramref name="workingDirectory"/>,
+    /// so that the daemon, which runs in another folder, opens the file an in-process call would.
+    /// </summary>
+    /// <remarks>
+    /// Only <c>filePath</c> and <c>contextFilePath</c> resolve against the working directory. The
+    /// other path arguments resolve the same way in every process: <c>filePaths</c> against the
+    /// solution folder, <c>projectPath</c> by exact match, and a <c>file:</c> scope by suffix.
+    /// Absolute paths, empty strings, values that are not strings and paths that are not valid are
+    /// left as they are, so the daemon reports them as an in-process call does.
+    /// </remarks>
+    internal static string? ResolvePathArguments(string? argumentsJson, string workingDirectory)
+    {
+        if (argumentsJson is null)
+            return null;
+
+        JsonObject? arguments;
+        try
+        {
+            arguments = JsonNode.Parse(argumentsJson) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return argumentsJson;
+        }
+
+        if (arguments is null)
+            return argumentsJson;
+
+        var changed = false;
+        foreach (var name in WorkingDirectoryPathArguments)
+        {
+            if (arguments[name] is not JsonValue value
+                || !value.TryGetValue<string>(out var path)
+                || path.Length == 0
+                || Path.IsPathFullyQualified(path))
+            {
+                continue;
+            }
+
+            try
+            {
+                arguments[name] = Path.GetFullPath(path, workingDirectory);
+                changed = true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+
+        return changed ? arguments.ToJsonString() : argumentsJson;
     }
 
     public void Dispose()
