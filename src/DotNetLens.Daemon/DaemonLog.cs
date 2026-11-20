@@ -1,3 +1,5 @@
+using DotNetLensMcp;
+
 namespace DotNetLensDaemon;
 
 /// <summary>
@@ -10,20 +12,13 @@ internal sealed class DaemonLog
 
     public DaemonLog(string pipeName)
     {
-        Path = PathFor(pipeName);
+        Path = DaemonPaths.LogPathFor(pipeName);
     }
 
     /// <summary>
     /// The full path of the log file.
     /// </summary>
     public string Path { get; }
-
-    /// <summary>
-    /// Returns the log path of the daemon on <paramref name="pipeName"/>:
-    /// <c>%TEMP%/dotnet-lens-daemon/{pipeName}.log</c>.
-    /// </summary>
-    public static string PathFor(string pipeName) =>
-        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dotnet-lens-daemon", $"{pipeName}.log");
 
     public void Write(string message)
     {

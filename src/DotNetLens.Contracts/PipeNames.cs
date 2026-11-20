@@ -28,6 +28,12 @@ public static class PipeNames
     public static string For(string solutionPath) => For(solutionPath, ServerVersion);
 
     /// <summary>
+    /// Returns the name of the mutex that the one daemon on <paramref name="pipeName"/> holds for
+    /// its lifetime: <c>Local\{pipeName}</c>.
+    /// </summary>
+    public static string MutexNameFor(string pipeName) => $@"Local\{pipeName}";
+
+    /// <summary>
     /// Returns the pipe name for <paramref name="solutionPath"/> and <paramref name="serverVersion"/>.
     /// </summary>
     /// <remarks>
