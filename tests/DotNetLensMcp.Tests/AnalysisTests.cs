@@ -171,9 +171,11 @@ public class AnalysisTests : RoslynServiceTestBase
     [Fact]
     public async Task FindUnusedCode_FindsUnusedSymbols()
     {
-        // Act - correct signature: projectName, includePrivate, includeInternal, symbolKindFilter, maxResults
+        // Act - correct signature: projectName, includePrivate, includeInternal, symbolKindFilter, maxResults.
+        // One small project keeps the scan well inside ROSLYN_TIMEOUT_SECONDS as the solution grows;
+        // its LSP protocol DTOs have properties that only the serializer uses.
         var result = await Service.FindUnusedCodeAsync(
-            projectName: null,
+            projectName: "DotNetLens.Lsp",
             includePrivate: true,
             includeInternal: false,
             symbolKindFilter: null,

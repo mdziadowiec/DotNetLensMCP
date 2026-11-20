@@ -154,25 +154,70 @@ public class DaemonToolHostTests
         var seen = new HashSet<int>();
         try
         {
-            using var host = CreateHost(pipeName);
+            var links = new List<DaemonLink>();
+            using var host = CreateHost(pipeName, links);
             using var server = new McpServer(host);
             await server.HandleRequestAsync(
                 ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath }));
             var killed = (await host.GetDaemonInfoAsync())!.ProcessId;
             seen.Add(killed);
 
+            // The host must know the connection is gone before the call: only then is a call run again.
             DaemonProcesses.Kill(killed);
+            await links[0].Disconnected.WaitAsync(TimeSpan.FromSeconds(30));
             var structure = Serialize(await server.HandleRequestAsync(ToolCall(2, "roslyn_get_project_structure", new JsonObject())));
             var replacement = (await host.GetDaemonInfoAsync())!.ProcessId;
             seen.Add(replacement);
 
             ResultText(structure)["success"]!.GetValue<bool>().Should().BeTrue(structure);
             replacement.Should().NotBe(killed);
+            links.Should().HaveCount(2);
         }
         finally
         {
             DaemonProcesses.Kill(pipeName, seen);
         }
+    }
+
+    [Fact]
+    public async Task DaemonToolHost_ConnectionLostDuringCall_ReconnectsWithoutRerunning()
+    {
+        var first = new FakeDaemon(loseConnectionOnCall: true);
+        var second = new FakeDaemon(loseConnectionOnCall: false);
+        var daemons = new Queue<FakeDaemon>([first, second]);
+        using var server = new McpServer(new DaemonToolHost((_, _) => Task.FromResult(daemons.Dequeue().Link)));
+        await server.HandleRequestAsync(
+            ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath }));
+
+        var rename = JsonNode.Parse(Serialize(await server.HandleRequestAsync(ToolCall(2, "roslyn_rename_symbol", new JsonObject()))))!;
+
+        rename["error"]!["code"]!.GetValue<int>().Should().Be(JsonRpc.ErrorCodes.InternalError);
+        rename["error"]!["message"]!.GetValue<string>().Should()
+            .Contain("lost during roslyn_rename_symbol").And.Contain("outcome is unknown");
+        first.ToolCalls.Should().Equal("roslyn_rename_symbol");
+        second.InitialLoadWaits.Should().Be(1, "the host reconnects for the next call");
+        second.ToolCalls.Should().BeEmpty("a call that may have run must not run again");
+
+        await server.HandleRequestAsync(ToolCall(3, "roslyn_get_project_structure", new JsonObject()));
+        second.ToolCalls.Should().Equal("roslyn_get_project_structure");
+    }
+
+    [Fact]
+    public async Task DaemonToolHost_ConnectionLostDuringCall_ReconnectFails_ReportsBoth()
+    {
+        var first = new FakeDaemon(loseConnectionOnCall: true);
+        var connects = 0;
+        using var server = new McpServer(new DaemonToolHost((_, _) =>
+            ++connects == 1 ? Task.FromResult(first.Link) : throw new TimeoutException("No DotNetLens daemon answered.")));
+        await server.HandleRequestAsync(
+            ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath }));
+
+        var rename = JsonNode.Parse(Serialize(await server.HandleRequestAsync(ToolCall(2, "roslyn_rename_symbol", new JsonObject()))))!;
+
+        rename["error"]!["code"]!.GetValue<int>().Should().Be(JsonRpc.ErrorCodes.InternalError);
+        rename["error"]!["message"]!.GetValue<string>().Should()
+            .Contain("outcome is unknown").And.Contain("Reconnecting to the daemon failed: No DotNetLens daemon answered.");
+        first.ToolCalls.Should().ContainSingle();
     }
 
     [Fact]
@@ -217,9 +262,14 @@ public class DaemonToolHostTests
     /// A host whose daemons run the real exe on <paramref name="pipeName"/>, so they never meet a
     /// real front-end's daemon.
     /// </summary>
-    private static DaemonToolHost CreateHost(string pipeName) =>
-        new(async (solutionPath, ct) => DaemonLink.From(await DaemonConnector.ConnectOrStartAsync(
-            solutionPath, pipeName, DaemonProcesses.IdleArguments, null, ct)));
+    private static DaemonToolHost CreateHost(string pipeName, List<DaemonLink>? links = null) =>
+        new(async (solutionPath, ct) =>
+        {
+            var link = DaemonLink.From(await DaemonConnector.ConnectOrStartAsync(
+                solutionPath, pipeName, DaemonProcesses.IdleArguments, null, ct));
+            links?.Add(link);
+            return link;
+        });
 
     private static string ToolCall(int id, string name, JsonObject arguments) =>
         new JsonObject
@@ -311,5 +361,58 @@ public class DaemonToolHostTests
         while (reader.ReadLine() is { } line)
             lines.Add(line);
         return lines;
+    }
+
+    /// <summary>
+    /// A daemon without a process. With <c>loseConnectionOnCall</c>, every tool call closes the
+    /// connection and fails the way StreamJsonRpc fails a call in flight.
+    /// </summary>
+    private sealed class FakeDaemon(bool loseConnectionOnCall) : IDaemonService, IDisposable
+    {
+        private const string SuccessJson = """{"success":true}""";
+
+        private readonly TaskCompletionSource _disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public DaemonLink Link => new(this, _disconnected.Task, StartedByThisCall: true, this);
+
+        public List<string> ToolCalls { get; } = [];
+
+        public int InitialLoadWaits { get; private set; }
+
+        public Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson)
+        {
+            ToolCalls.Add(name);
+            if (!loseConnectionOnCall)
+                return Task.FromResult(new ToolCallResult(SuccessJson));
+
+            _disconnected.TrySetResult();
+            return Task.FromException<ToolCallResult>(new StreamJsonRpc.ConnectionLostException());
+        }
+
+        public Task<string> WaitForInitialLoadAsync()
+        {
+            InitialLoadWaits++;
+            return Task.FromResult(SuccessJson);
+        }
+
+        public Task<string> ReloadAsync() => Task.FromResult(SuccessJson);
+
+        public Task<DaemonInfo> GetInfoAsync() =>
+            Task.FromResult(new DaemonInfo(PipeNames.ContractVersion, PipeNames.ServerVersion, "", 0, DaemonLoadState.Loaded));
+
+        public Task<bool> SetDocumentTextAsync(string filePath, string text) => Task.FromResult(false);
+
+        public Task<bool> RestoreDocumentFromDiskAsync(string filePath) => Task.FromResult(false);
+
+        public Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath) =>
+            Task.FromResult<IReadOnlyList<EditorDiagnostic>>([]);
+
+        public Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character) =>
+            Task.FromResult<IReadOnlyList<EditorRange>>([]);
+
+        public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration) =>
+            Task.FromResult<IReadOnlyList<EditorRange>>([]);
+
+        public void Dispose() => _disconnected.TrySetResult();
     }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using StreamJsonRpc;
 
@@ -15,8 +16,10 @@ namespace DotNetLensMcp;
 /// </para>
 /// <para>
 /// A daemon failure comes back as the exception an in-process call throws, so the MCP response is
-/// the same. If the daemon goes away, the next call starts or finds a new one, waits for its load
-/// and runs once more.
+/// the same. If the daemon has gone away before a call, the call starts or finds a new one, waits
+/// for its load and runs there. A call that loses its connection while it runs is not run again,
+/// because it may already have changed files: it fails with an unknown outcome, and the host
+/// reconnects for the next call.
 /// </para>
 /// <para>
 /// Calls must not overlap; the MCP server runs one request at a time.
@@ -128,12 +131,27 @@ internal sealed class DaemonToolHost : IToolHost
     private async Task<object> CallDaemonAsync(string name, string? argumentsJson)
     {
         var daemon = _daemon!;
-        var result = daemon.Disconnected.IsCompleted ? null : await CallUnlessDisconnectedAsync(daemon, name, argumentsJson);
-        if (result is null)
+        if (daemon.Disconnected.IsCompleted)
         {
-            // The daemon went away: one more try, on a daemon that has loaded the same solution.
+            // The daemon went away before this call was sent, so the call never ran: run it on a
+            // daemon that has loaded the same solution.
             daemon = await ReconnectAsync();
+        }
+
+        ToolCallResult? result;
+        try
+        {
             result = await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson));
+        }
+        catch (Exception ex) when (ex is ConnectionLostException or ObjectDisposedException or IOException and not FileNotFoundException)
+        {
+            await Task.WhenAny(daemon.Disconnected, Task.Delay(DisconnectGrace));
+            if (!daemon.Disconnected.IsCompleted)
+                throw;
+
+            // The call may have run, and a tool that writes files may have written them, so it is
+            // not run again. The next call goes to the new daemon.
+            throw await ConnectionLostDuringCallAsync(name, ex);
         }
 
         return result.Failure == ToolFailure.None
@@ -142,23 +160,25 @@ internal sealed class DaemonToolHost : IToolHost
     }
 
     /// <summary>
-    /// Runs one tool on <paramref name="daemon"/>, or returns <see langword="null"/> when the call
-    /// failed because the connection closed.
+    /// Reconnects after a call that lost its connection, and returns the exception that reports the
+    /// unknown outcome of that call.
     /// </summary>
-    private static async Task<ToolCallResult?> CallUnlessDisconnectedAsync(DaemonLink daemon, string name, string? argumentsJson)
+    private async Task<Exception> ConnectionLostDuringCallAsync(string name, Exception lost)
     {
+        const string LostMessage = "The connection to the DotNetLens daemon was lost during {0}, so its outcome is unknown. " +
+            "Check the state of the solution before you retry.";
         try
         {
-            return await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson));
+            await ReconnectAsync();
         }
-        catch (Exception ex) when (ex is ConnectionLostException or ObjectDisposedException or IOException and not FileNotFoundException)
+        catch (Exception reconnect)
         {
-            await Task.WhenAny(daemon.Disconnected, Task.Delay(DisconnectGrace));
-            if (!daemon.Disconnected.IsCompleted)
-                throw;
-
-            return null;
+            return new InvalidOperationException(
+                string.Format(CultureInfo.InvariantCulture, LostMessage, name) + $" Reconnecting to the daemon failed: {reconnect.Message}",
+                reconnect);
         }
+
+        return new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, LostMessage, name), lost);
     }
 
     private async Task<DaemonLink> ReconnectAsync()
