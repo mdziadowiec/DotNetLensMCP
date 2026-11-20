@@ -141,6 +141,60 @@ public class DaemonProcessTests
         }
     }
 
+    [Fact]
+    public async Task ConnectOrStart_DaemonFailsAtStartup_ThrowsWithoutRelaunching()
+    {
+        var pipeName = UniquePipeName();
+        try
+        {
+            // An invalid argument makes the daemon exit with code 2 before it listens.
+            var stopwatch = Stopwatch.StartNew();
+            var connect = () => DaemonConnector.ConnectOrStartAsync(
+                MixedSamplePaths.SolutionPath, pipeName, ["--idle-minutes", "0"], null, CancellationToken.None);
+
+            var thrown = await connect.Should().ThrowAsync<InvalidOperationException>();
+
+            stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(15), "a failed start must not be retried until the timeout");
+            thrown.Which.Message.Should().Contain("code 2").And.Contain(DaemonPaths.LogPathFor(pipeName));
+        }
+        finally
+        {
+            KillDaemons(pipeName, []);
+        }
+    }
+
+    [Fact]
+    public async Task ConnectOrStart_RunningDaemon_DoesNotLockTheSolutionFolder()
+    {
+        // The solution file does not exist, so the load holds no file in the folder; only the
+        // daemon's working directory could keep the folder from being renamed.
+        var folder = Path.Combine(Path.GetTempPath(), $"dotnet-lens-test-{Guid.NewGuid():N}");
+        var renamed = folder + "-renamed";
+        Directory.CreateDirectory(folder);
+        var pipeName = UniquePipeName();
+        var seen = new HashSet<int>();
+        try
+        {
+            using var handle = await DaemonConnector.ConnectOrStartAsync(
+                Path.Combine(folder, "Missing.sln"), pipeName, IdleArguments, null, CancellationToken.None);
+            seen.Add((await handle.Service.GetInfoAsync()).ProcessId);
+
+            var rename = () => Directory.Move(folder, renamed);
+
+            rename.Should().NotThrow("the daemon must not run in the solution folder");
+            (await handle.Service.GetInfoAsync()).ProcessId.Should().BeOneOf(seen, "the daemon is still running");
+        }
+        finally
+        {
+            KillDaemons(pipeName, seen);
+            foreach (var path in new[] { folder, renamed })
+            {
+                if (Directory.Exists(path))
+                    Directory.Delete(path, recursive: true);
+            }
+        }
+    }
+
     private static string UniquePipeName() => $"dotnet-lens-test-{Guid.NewGuid():N}";
 
     private static Process StartDaemonProcess(params string[] arguments)

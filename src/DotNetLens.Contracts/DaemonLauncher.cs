@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace DotNetLensMcp;
 
@@ -24,27 +25,25 @@ public static class DaemonLauncher
     /// detached: no console, no inherited handles, its own process group, and the caller's environment.
     /// </summary>
     /// <remarks>
-    /// The daemon runs in the solution's folder, so MSBuild resolves the SDK through the solution's
-    /// <c>global.json</c> whichever front-end started it. It falls back to the daemon's own folder
-    /// when the solution folder does not exist.
+    /// The daemon runs in its own folder, which its loaded assembly locks anyway: a process's working
+    /// directory cannot be renamed or deleted, so running in the solution folder would lock the
+    /// user's repository for the daemon's lifetime. The daemon still picks the SDK through the
+    /// solution's <c>global.json</c>.
     /// </remarks>
     /// <param name="daemonAssembly">The full path of <c>DotNetLensDaemon.dll</c>.</param>
     /// <param name="solutionPath">The full path of the solution.</param>
     /// <param name="pipeName">The pipe the daemon listens on.</param>
     /// <param name="extraArguments">More daemon arguments, for example <c>--idle-minutes 1</c>.</param>
-    /// <returns>The process ID of the daemon.</returns>
+    /// <returns>The started process. Disposing it releases the handle; the daemon keeps running.</returns>
     /// <exception cref="Win32Exception">The process could not be started.</exception>
-    public static int StartDaemon(string daemonAssembly, string solutionPath, string pipeName, IEnumerable<string> extraArguments)
+    public static LaunchedDaemon StartDaemon(string daemonAssembly, string solutionPath, string pipeName, IEnumerable<string> extraArguments)
     {
         ArgumentNullException.ThrowIfNull(daemonAssembly);
         ArgumentNullException.ThrowIfNull(solutionPath);
         ArgumentNullException.ThrowIfNull(pipeName);
         ArgumentNullException.ThrowIfNull(extraArguments);
 
-        var solutionDirectory = Path.GetDirectoryName(solutionPath);
-        var workingDirectory = Directory.Exists(solutionDirectory)
-            ? solutionDirectory
-            : Path.GetDirectoryName(daemonAssembly) ?? AppContext.BaseDirectory;
+        var workingDirectory = Path.GetDirectoryName(Path.GetFullPath(daemonAssembly)) ?? AppContext.BaseDirectory;
 
         string[] arguments = [daemonAssembly, "--solution", solutionPath, "--pipe", pipeName, .. extraArguments];
         return OperatingSystem.IsWindows()
@@ -129,7 +128,7 @@ public static class DaemonLauncher
         line.Append('\\', backslashes * 2).Append('"');
     }
 
-    private static int StartDetachedWindows(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
+    private static LaunchedDaemon StartDetachedWindows(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
     {
         var commandLine = (BuildCommandLine(fileName, arguments) + '\0').ToCharArray();
 
@@ -162,11 +161,10 @@ public static class DaemonLauncher
         }
 
         CloseHandle(info.hThread);
-        CloseHandle(info.hProcess);
-        return info.dwProcessId;
+        return new LaunchedDaemon(info.dwProcessId, new SafeProcessHandle(info.hProcess, ownsHandle: true));
     }
 
-    private static int StartDetachedOther(string fileName, IEnumerable<string> arguments, string workingDirectory)
+    private static LaunchedDaemon StartDetachedOther(string fileName, IEnumerable<string> arguments, string workingDirectory)
     {
         var startInfo = new ProcessStartInfo(fileName, arguments)
         {
@@ -177,11 +175,11 @@ public static class DaemonLauncher
             RedirectStandardError = true,
         };
 
-        using var process = Process.Start(startInfo) ?? throw new Win32Exception($"Could not start {fileName}.");
+        var process = Process.Start(startInfo) ?? throw new Win32Exception($"Could not start {fileName}.");
         process.StandardInput.Close();
         process.StandardOutput.Close();
         process.StandardError.Close();
-        return process.Id;
+        return new LaunchedDaemon(process);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -201,6 +199,13 @@ public static class DaemonLauncher
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetExitCodeProcess(SafeProcessHandle hProcess, out int lpExitCode);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct StartupInfo
@@ -232,5 +237,62 @@ public static class DaemonLauncher
         public IntPtr hThread;
         public int dwProcessId;
         public int dwThreadId;
+    }
+}
+
+/// <summary>
+/// A daemon process that <see cref="DaemonLauncher"/> started. Holding it keeps the exit code
+/// readable after the process ends.
+/// </summary>
+public sealed class LaunchedDaemon : IDisposable
+{
+    private const uint WaitObject0 = 0;
+
+    private readonly SafeProcessHandle? _handle;
+    private readonly Process? _process;
+
+    internal LaunchedDaemon(int processId, SafeProcessHandle handle)
+    {
+        ProcessId = processId;
+        _handle = handle;
+    }
+
+    internal LaunchedDaemon(Process process)
+    {
+        ProcessId = process.Id;
+        _process = process;
+    }
+
+    /// <summary>
+    /// Gets the operating-system process ID.
+    /// </summary>
+    public int ProcessId { get; }
+
+    /// <summary>
+    /// Returns whether the process has exited, and if so its exit code.
+    /// </summary>
+    public bool TryGetExitCode(out int exitCode)
+    {
+        exitCode = 0;
+        if (_process is not null)
+        {
+            if (!_process.HasExited)
+                return false;
+
+            exitCode = _process.ExitCode;
+            return true;
+        }
+
+        return DaemonLauncher.WaitForSingleObject(_handle!, 0) == WaitObject0
+            && DaemonLauncher.GetExitCodeProcess(_handle!, out exitCode);
+    }
+
+    /// <summary>
+    /// Releases the process handle. The process keeps running.
+    /// </summary>
+    public void Dispose()
+    {
+        _handle?.Dispose();
+        _process?.Dispose();
     }
 }

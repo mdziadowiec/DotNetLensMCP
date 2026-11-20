@@ -32,7 +32,7 @@ internal static class Program
         {
             // The copy runs in another folder, so it gets the absolute solution path.
             string[] extra = idleMinutes is null ? [] : ["--idle-minutes", idleMinutes.Value.ToString(CultureInfo.InvariantCulture)];
-            DaemonLauncher.StartDaemon(
+            using var copy = DaemonLauncher.StartDaemon(
                 Path.Combine(AppContext.BaseDirectory, DaemonPaths.DaemonAssemblyFileName), solutionPath, pipeName, extra);
             return 0;
         }
@@ -49,7 +49,7 @@ internal static class Program
 
         try
         {
-            if (!RegisterMSBuild(log))
+            if (!RegisterMSBuild(log, solutionPath))
                 return 1;
 
             var idle = TimeSpan.FromMinutes(idleMinutes ?? IdleMinutesFromEnvironment());
@@ -83,11 +83,23 @@ internal static class Program
     }
 
     // Runs before any Roslyn or MSBuild type is loaded, which RunHostAsync's JIT would do.
-    private static bool RegisterMSBuild(DaemonLog log)
+    // The same pick as MSBuildLocator.RegisterDefaults(), the first .NET SDK instance, except that
+    // global.json is looked up from the solution's folder rather than this process's working
+    // directory, which is the daemon's own folder.
+    private static bool RegisterMSBuild(DaemonLog log, string solutionPath)
     {
         try
         {
-            MSBuildLocator.RegisterDefaults();
+            var solutionDirectory = Path.GetDirectoryName(solutionPath);
+            var options = new VisualStudioInstanceQueryOptions
+            {
+                DiscoveryTypes = DiscoveryType.DotNetSdk,
+                WorkingDirectory = Directory.Exists(solutionDirectory) ? solutionDirectory : Environment.CurrentDirectory,
+            };
+            var instance = MSBuildLocator.QueryVisualStudioInstances(options).FirstOrDefault()
+                ?? throw new InvalidOperationException("No instances of MSBuild could be detected.");
+            MSBuildLocator.RegisterInstance(instance);
+            log.Write($"MSBuild {instance.Version} from {instance.MSBuildPath}");
             return true;
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("No instances"))

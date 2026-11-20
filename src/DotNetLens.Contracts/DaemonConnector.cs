@@ -8,6 +8,9 @@ namespace DotNetLensMcp;
 /// </summary>
 public static class DaemonConnector
 {
+    // One start, plus relaunches while a daemon at idle exit still holds the mutex.
+    private const int MaxStarts = 3;
+
     private static readonly TimeSpan FirstConnectTimeout = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan RetryConnectTimeout = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan InitialBackoff = TimeSpan.FromMilliseconds(100);
@@ -32,7 +35,10 @@ public static class DaemonConnector
     /// <returns>The open connection.</returns>
     /// <exception cref="TimeoutException">No daemon answered within 60 seconds of the start. The message names the daemon log.</exception>
     /// <exception cref="FileNotFoundException">The daemon assembly was not found.</exception>
-    /// <exception cref="InvalidOperationException">The daemon on the pipe reports a different contract or server version.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The started daemon exited with a nonzero code before it answered (the message names the exit
+    /// code and the daemon log), or the daemon on the pipe reports a different contract or server version.
+    /// </exception>
     public static Task<DaemonHandle> ConnectOrStartAsync(string solutionPath, IDaemonEvents? events, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(solutionPath);
@@ -52,27 +58,69 @@ public static class DaemonConnector
             return existing.ToHandle(startedByThisCall: false);
 
         var daemonAssembly = FindDaemonAssembly();
-        List<int> started = [DaemonLauncher.StartDaemon(daemonAssembly, fullPath, pipeName, extraArguments)];
-        var elapsed = Stopwatch.StartNew();
-        var delay = InitialBackoff;
-        while (elapsed.Elapsed < StartTimeout)
+        List<LaunchedDaemon> launched = [];
+        try
         {
-            await Task.Delay(delay, ct);
-            delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaxBackoff.Ticks));
+            launched.Add(DaemonLauncher.StartDaemon(daemonAssembly, fullPath, pipeName, extraArguments));
+            var elapsed = Stopwatch.StartNew();
+            var delay = InitialBackoff;
+            while (elapsed.Elapsed < StartTimeout)
+            {
+                await Task.Delay(delay, ct);
+                delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaxBackoff.Ticks));
 
-            var connected = await TryConnectAsync(pipeName, events, RetryConnectTimeout, ct);
-            if (connected is not null)
-                return connected.ToHandle(started.Contains(connected.Info.ProcessId));
+                var connected = await TryConnectAsync(pipeName, events, RetryConnectTimeout, ct);
+                if (connected is not null)
+                    return connected.ToHandle(launched.Exists(d => d.ProcessId == connected.Info.ProcessId));
 
-            // A daemon at idle exit still holds the mutex after it stops listening, so the copy
-            // started above may have lost the mutex and exited. Start another once both are gone.
-            if (!started.Exists(IsRunning) && !MutexExists(pipeName))
-                started.Add(DaemonLauncher.StartDaemon(daemonAssembly, fullPath, pipeName, extraArguments));
+                // Exit code 0 before listening means the copy lost the mutex to another daemon.
+                // Anything else is a startup failure that a new copy would only repeat.
+                var allExited = true;
+                foreach (var daemon in launched)
+                {
+                    if (!daemon.TryGetExitCode(out var exitCode))
+                        allExited = false;
+                    else if (exitCode != 0)
+                        throw StartFailed(pipeName, exitCode);
+                }
+
+                // A daemon at idle exit still holds the mutex after it stops listening, so every
+                // copy started so far may have lost to it. Start another once that daemon is gone.
+                if (allExited && launched.Count < MaxStarts && !MutexExists(pipeName))
+                    launched.Add(DaemonLauncher.StartDaemon(daemonAssembly, fullPath, pipeName, extraArguments));
+            }
+        }
+        finally
+        {
+            foreach (var daemon in launched)
+                daemon.Dispose();
         }
 
         throw new TimeoutException(
             $"No DotNetLens daemon answered on pipe {pipeName} within {StartTimeout.TotalSeconds:F0} seconds. " +
             $"See the daemon log: {DaemonPaths.LogPathFor(pipeName)}");
+    }
+
+    private static InvalidOperationException StartFailed(string pipeName, int exitCode)
+    {
+        var logPath = DaemonPaths.LogPathFor(pipeName);
+        var lastLine = LastLogLine(logPath);
+        return new InvalidOperationException(
+            $"The DotNetLens daemon exited with code {exitCode} before it answered on pipe {pipeName}." +
+            (lastLine is null ? "" : $" Its last log line: {lastLine}") +
+            $" See the daemon log: {logPath}");
+    }
+
+    private static string? LastLogLine(string logPath)
+    {
+        try
+        {
+            return File.Exists(logPath) ? File.ReadLines(logPath).LastOrDefault(line => line.Length > 0) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static async Task<Connection?> TryConnectAsync(
@@ -134,23 +182,6 @@ public static class DaemonConnector
         return File.Exists(path)
             ? Path.GetFullPath(path)
             : throw new FileNotFoundException($"The DotNetLens daemon was not found at {path}.", path);
-    }
-
-    private static bool IsRunning(int processId)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(processId);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
     }
 
     private static bool MutexExists(string pipeName)
