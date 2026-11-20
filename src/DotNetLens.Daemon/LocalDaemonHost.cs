@@ -128,7 +128,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     }
 
     internal Task<string> ReloadAsync(DaemonSession origin) =>
-        RunOnQueueAsync(async () => ToLoadResponse(await LoadAsync()), origin);
+        RunOnQueueAsync(async () => ToLoadResponse(await ReloadOnQueueAsync()), origin);
 
     internal Task<ToolCallResult> CallToolAsync(DaemonSession origin, string name, string? argumentsJson)
     {
@@ -138,7 +138,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         // One daemon serves one solution. Loading it again is a reload through LoadAsync, which also
         // clears the overlays and updates the state; loading another would repoint every client.
         var refusal = RefuseOtherSolution(argumentsJson);
-        return refusal is null ? RunOnQueueAsync(LoadAsync, origin) : Task.FromResult(refusal);
+        return refusal is null ? RunOnQueueAsync(ReloadOnQueueAsync, origin) : Task.FromResult(refusal);
     }
 
     internal Task<bool> SetDocumentTextAsync(DaemonSession session, string filePath, string text)
@@ -445,6 +445,26 @@ public sealed class LocalDaemonHost : IAsyncDisposable
             if (!ReferenceEquals(session, origin))
                 session.NotifyWorkspaceChanged();
         }
+    }
+
+    // A reload drops every client's buffers (LoadAsync clears the overlays), so every client,
+    // including the one that asked, is told to send its open documents again. The buffers are not
+    // re-applied here: a reload means the disk text, and each editor sends its own buffers.
+    private async Task<ToolCallResult> ReloadOnQueueAsync()
+    {
+        var result = await LoadAsync();
+        BroadcastDocumentsReset();
+        return result;
+    }
+
+    private void BroadcastDocumentsReset()
+    {
+        List<DaemonSession> sessions;
+        lock (_gate)
+            sessions = [.. _sessions];
+
+        foreach (var session in sessions)
+            session.NotifyDocumentsReset();
     }
 
     private async Task<ToolCallResult> LoadAsync()

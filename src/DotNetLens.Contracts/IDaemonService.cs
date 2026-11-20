@@ -22,6 +22,10 @@ public interface IDaemonService
     /// <summary>
     /// Reloads the same solution and returns the JSON of its tool response.
     /// </summary>
+    /// <remarks>
+    /// The reload drops the text every client set with <see cref="SetDocumentTextAsync"/>, and then
+    /// sends <see cref="IDaemonEvents.DocumentsReset"/> to every client.
+    /// </remarks>
     Task<string> ReloadAsync();
 
     /// <summary>
@@ -68,5 +72,21 @@ public interface IDaemonEvents
     /// Tells a client that the workspace changed, so cached results are out of date. Sent as the
     /// notification <c>workspaceChanged</c> to every client except the one whose call made the change.
     /// </summary>
+    /// <remarks>
+    /// A client only reads the workspace again; it does not send its own buffers in answer, so two
+    /// editor clients cannot set off each other's notifications.
+    /// </remarks>
     void WorkspaceChanged();
+
+    /// <summary>
+    /// Tells a client that a reload dropped the text it set with
+    /// <see cref="IDaemonService.SetDocumentTextAsync"/>, so the workspace now holds the disk text of
+    /// those documents. Sent as the notification <c>documentsReset</c> to every client, including the
+    /// one that asked for the reload, after a reload through <see cref="IDaemonService.ReloadAsync"/>
+    /// or the <c>roslyn_load_solution</c> tool.
+    /// </summary>
+    /// <remarks>
+    /// An editor client sends the text of its open documents again.
+    /// </remarks>
+    void DocumentsReset();
 }

@@ -187,6 +187,23 @@ public class LocalDaemonHostTests
     }
 
     [Fact]
+    public async Task Reload_SendsDocumentsResetToConnectedClients()
+    {
+        await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);
+        var loader = await daemon.ConnectAsync();
+        await loader.Service.WaitForInitialLoadAsync();
+
+        // B connects after the initial load, so only the reload can reset its documents.
+        var events = new RecordingDaemonEvents();
+        var b = await daemon.ConnectAsync(events);
+        await b.Service.GetInfoAsync();
+        await loader.Service.ReloadAsync();
+
+        (await events.WaitForDocumentsResetAsync(EventTimeout)).Should()
+            .BeTrue("a reload drops every client's buffers, so client B should be told to send them again");
+    }
+
+    [Fact]
     public async Task CallTool_LoadSolution_ReloadsOwnSolutionAndRefusesAnother()
     {
         await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);

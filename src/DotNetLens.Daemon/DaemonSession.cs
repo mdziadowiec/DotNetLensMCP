@@ -42,11 +42,18 @@ internal sealed class DaemonSession : IDaemonService, IDisposable
     /// <summary>
     /// Sends <c>workspaceChanged</c> without waiting for the client to read it.
     /// </summary>
-    public void NotifyWorkspaceChanged()
+    public void NotifyWorkspaceChanged() => Notify(DaemonConnection.WorkspaceChangedMethod);
+
+    /// <summary>
+    /// Sends <c>documentsReset</c> without waiting for the client to read it.
+    /// </summary>
+    public void NotifyDocumentsReset() => Notify(DaemonConnection.DocumentsResetMethod);
+
+    private void Notify(string method)
     {
         try
         {
-            _ = _rpc.NotifyAsync(DaemonConnection.WorkspaceChangedMethod)
+            _ = _rpc.NotifyAsync(method)
                 .ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
         catch (ObjectDisposedException)

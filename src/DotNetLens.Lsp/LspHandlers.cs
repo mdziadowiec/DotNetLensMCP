@@ -14,7 +14,8 @@ namespace DotNetLensLsp;
 /// <para>
 /// <c>initialized</c> connects to the daemon, or starts it, and waits for its solution load off the
 /// queue; requests answer with empty results until then. When the daemon reports that another
-/// client changed the workspace, the open documents are published again.
+/// client changed the workspace, the open documents are published again. When it reports that a
+/// reload dropped this server's buffers, their text is sent again and then published.
 /// </para>
 /// <para>
 /// When the connection is lost, the server goes back to loading and connects again: through
@@ -361,6 +362,17 @@ internal sealed class LspHandlers
         Observe(_queue.EnqueueAsync(() => change <= _changesPublished ? Task.CompletedTask : PublishOpenDocumentsAsync()));
     }
 
+    // A reload dropped this server's buffers: send the open documents again, then publish. Only this
+    // notification resends text; workspaceChanged only republishes, so two editors never answer
+    // each other's edits.
+    private void OnDocumentsReset() =>
+        Observe(_queue.EnqueueAsync(async () =>
+        {
+            foreach (var document in _documents.All.ToList())
+                await ApplyTextAsync(document.Path, document.Text);
+            await PublishOpenDocumentsAsync();
+        }));
+
     /// <summary>
     /// Runs one daemon call while a solution is loaded.
     /// </summary>
@@ -469,6 +481,8 @@ internal sealed class LspHandlers
     private sealed class DaemonEvents(LspHandlers owner) : IDaemonEvents
     {
         public void WorkspaceChanged() => owner.OnWorkspaceChanged();
+
+        public void DocumentsReset() => owner.OnDocumentsReset();
     }
 
     /// <summary>

@@ -55,13 +55,19 @@ internal sealed class DaemonClientFactory : IAsyncDisposable
 internal sealed record DaemonClient(IDaemonService Service, StreamJsonRpc.JsonRpc Rpc);
 
 /// <summary>
-/// Counts <c>workspaceChanged</c> notifications and lets a test wait for the next one.
+/// Counts <c>workspaceChanged</c> and <c>documentsReset</c> notifications and lets a test wait for
+/// the next one of each.
 /// </summary>
 internal sealed class RecordingDaemonEvents : IDaemonEvents
 {
     private readonly SemaphoreSlim _changes = new(0);
+    private readonly SemaphoreSlim _resets = new(0);
 
     public void WorkspaceChanged() => _changes.Release();
 
+    public void DocumentsReset() => _resets.Release();
+
     public Task<bool> WaitForChangeAsync(TimeSpan timeout) => _changes.WaitAsync(timeout);
+
+    public Task<bool> WaitForDocumentsResetAsync(TimeSpan timeout) => _resets.WaitAsync(timeout);
 }

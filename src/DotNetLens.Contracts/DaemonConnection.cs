@@ -17,6 +17,11 @@ public static class DaemonConnection
     public const string WorkspaceChangedMethod = "workspaceChanged";
 
     /// <summary>
+    /// The JSON-RPC notification that carries <see cref="IDaemonEvents.DocumentsReset"/>.
+    /// </summary>
+    public const string DocumentsResetMethod = "documentsReset";
+
+    /// <summary>
     /// The JSON-RPC error code of a failed solution load. Its error data is the
     /// <see cref="ToolCallResult"/>, which a client reads from
     /// <see cref="RemoteInvocationException.ErrorData"/>.
@@ -53,7 +58,10 @@ public static class DaemonConnection
 
         var rpc = CreateRpc(pipe);
         if (events is not null)
+        {
             rpc.AddLocalRpcMethod(WorkspaceChangedMethod, new Action(events.WorkspaceChanged));
+            rpc.AddLocalRpcMethod(DocumentsResetMethod, new Action(events.DocumentsReset));
+        }
         // The dynamic proxy is enough here; JsonRpcContractAttribute would switch to source-generated
         // proxies, which need interceptors enabled in every consuming project.
 #pragma warning disable StreamJsonRpc0003
