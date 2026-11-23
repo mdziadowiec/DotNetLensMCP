@@ -43,31 +43,63 @@ internal static class DaemonProcesses
     }
 
     /// <summary>
-    /// Kills the daemons in <paramref name="seen"/> and every other process whose command line runs
-    /// the daemon on <paramref name="pipeName"/>, with their build hosts. Nothing else is touched.
+    /// Kills every daemon process that runs on <paramref name="pipeName"/> now, with its build
+    /// hosts. Nothing else is touched.
     /// </summary>
-    public static void Kill(string pipeName, IEnumerable<int> seen)
-    {
-        foreach (var id in seen.Union(FindIds(pipeName)))
-            Kill(id);
-    }
+    /// <remarks>
+    /// Only the processes the query reports now are killed: a process ID seen earlier may belong to
+    /// another process by now. Each process is opened before the query runs again, and an open
+    /// handle keeps Windows from reusing its ID, so a process the second query still reports is the
+    /// daemon itself.
+    /// </remarks>
+    public static void Kill(string pipeName) => Kill(pipeName, static _ => true);
 
     /// <summary>
-    /// Kills one daemon process and its build hosts, and waits for it to exit.
+    /// Kills the daemon process <paramref name="processId"/>, with its build hosts, if it still runs
+    /// on <paramref name="pipeName"/>.
     /// </summary>
-    public static void Kill(int processId)
+    public static void Kill(string pipeName, int processId) => Kill(pipeName, id => id == processId);
+
+    private static void Kill(string pipeName, Func<int, bool> select)
+    {
+        var opened = new List<Process>();
+        try
+        {
+            foreach (var id in FindIds(pipeName).Where(select))
+            {
+                try
+                {
+                    opened.Add(Process.GetProcessById(id));
+                }
+                catch (ArgumentException)
+                {
+                    // Already gone.
+                }
+            }
+
+            var current = FindIds(pipeName).ToHashSet();
+            foreach (var process in opened.Where(p => current.Contains(p.Id)))
+                Kill(process);
+        }
+        finally
+        {
+            foreach (var process in opened)
+                process.Dispose();
+        }
+    }
+
+    private static void Kill(Process process)
     {
         try
         {
-            using var process = Process.GetProcessById(processId);
             process.Kill(entireProcessTree: true);
             process.WaitForExit(TimeSpan.FromSeconds(10));
         }
-        catch (ArgumentException)
-        {
-            // Already gone.
-        }
         catch (InvalidOperationException)
+        {
+            // Exited between the query and the kill.
+        }
+        catch (System.ComponentModel.Win32Exception)
         {
         }
     }

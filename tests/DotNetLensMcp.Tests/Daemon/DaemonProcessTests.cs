@@ -9,7 +9,7 @@ namespace DotNetLensMcp.Tests.Daemon;
 
 /// <summary>
 /// Runs the real <c>DotNetLensDaemon.dll</c> from the test output folder as detached processes.
-/// Every test uses its own pipe name and kills every daemon process it saw.
+/// Every test uses its own pipe name and kills every daemon process that still runs on it.
 /// </summary>
 [Collection("MixedSample")]
 [SupportedOSPlatform("windows")]
@@ -26,12 +26,10 @@ public class DaemonProcessTests
     public async Task ConnectOrStart_NoDaemon_StartsOneAndLoads()
     {
         var pipeName = DaemonProcesses.UniquePipeName();
-        var seen = new HashSet<int>();
         try
         {
             using var handle = await DaemonConnector.ConnectOrStartAsync(
                 MixedSamplePaths.SolutionPath, pipeName, IdleArguments, null, CancellationToken.None);
-            seen.Add((await handle.Service.GetInfoAsync()).ProcessId);
 
             var load = JsonNode.Parse(await handle.Service.WaitForInitialLoadAsync().WaitAsync(LoadTimeout))!;
 
@@ -41,7 +39,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -49,7 +47,6 @@ public class DaemonProcessTests
     public async Task ConnectOrStart_TwoClientsInParallel_ShareOneDaemon()
     {
         var pipeName = DaemonProcesses.UniquePipeName();
-        var seen = new HashSet<int>();
         var handles = new List<DaemonHandle>();
         try
         {
@@ -60,7 +57,6 @@ public class DaemonProcessTests
             handles.AddRange(await Task.WhenAll(first, second));
             var a = await handles[0].Service.GetInfoAsync();
             var b = await handles[1].Service.GetInfoAsync();
-            seen.UnionWith([a.ProcessId, b.ProcessId]);
 
             // The copy that lost the mutex must be gone by now.
             await Task.Delay(TimeSpan.FromSeconds(3));
@@ -73,7 +69,7 @@ public class DaemonProcessTests
         {
             foreach (var handle in handles)
                 handle.Dispose();
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -81,13 +77,11 @@ public class DaemonProcessTests
     public async Task Daemon_SecondInstance_ExitsWithZero()
     {
         var pipeName = DaemonProcesses.UniquePipeName();
-        var seen = new HashSet<int>();
         try
         {
             using var handle = await DaemonConnector.ConnectOrStartAsync(
                 MixedSamplePaths.SolutionPath, pipeName, IdleArguments, null, CancellationToken.None);
             var owner = (await handle.Service.GetInfoAsync()).ProcessId;
-            seen.Add(owner);
 
             using var secondInstance = StartDaemonProcess("--solution", MixedSamplePaths.SolutionPath, "--pipe", pipeName);
             var stdout = secondInstance.StandardOutput.ReadToEndAsync();
@@ -101,7 +95,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -109,7 +103,6 @@ public class DaemonProcessTests
     public async Task Daemon_DoesNotInheritCallerStdout()
     {
         var pipeName = DaemonProcesses.UniquePipeName();
-        var seen = new HashSet<int>();
         try
         {
             using var launcher = StartDaemonProcess(
@@ -127,7 +120,6 @@ public class DaemonProcessTests
             using (rpc)
             {
                 var info = await service.GetInfoAsync();
-                seen.Add(info.ProcessId);
 
                 info.SolutionPath.Should().Be(Path.GetFullPath(MixedSamplePaths.SolutionPath));
                 info.ProcessId.Should().NotBe(launcher.Id, "the detached copy serves the pipe");
@@ -135,7 +127,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -157,7 +149,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, []);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -184,7 +176,7 @@ public class DaemonProcessTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
             foreach (var path in new[] { folder, renamed })
             {
                 if (Directory.Exists(path))

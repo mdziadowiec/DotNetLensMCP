@@ -11,7 +11,7 @@ namespace DotNetLensMcp.Tests.Daemon;
 /// <summary>
 /// Drives an <see cref="McpServer"/> on a <see cref="DaemonToolHost"/> against the real
 /// <c>DotNetLensDaemon.dll</c>, and compares its responses with an in-process server's. Every test
-/// uses its own pipe name and kills every daemon process it saw.
+/// uses its own pipe name and kills every daemon process that still runs on it.
 /// </summary>
 [Collection("MixedSample")]
 [SupportedOSPlatform("windows")]
@@ -75,7 +75,7 @@ public class DaemonToolHostTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -83,7 +83,6 @@ public class DaemonToolHostTests
     public async Task ToolCalls_RelativeFilePaths_ResolveAgainstFrontEndDirectory()
     {
         var pipeName = DaemonProcesses.UniquePipeName();
-        var seen = new HashSet<int>();
         var solutionFolder = Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!;
         var relativeFile = Path.GetRelativePath(solutionFolder, MixedSamplePaths.TestServiceVb);
         var originalDirectory = Environment.CurrentDirectory;
@@ -95,7 +94,6 @@ public class DaemonToolHostTests
             var load = ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath });
             await inProcess.HandleRequestAsync(load);
             await viaDaemon.HandleRequestAsync(load);
-            seen.Add((await host.GetDaemonInfoAsync())!.ProcessId);
             string[] requests =
             [
                 ToolCall(2, "roslyn_get_diagnostics", new JsonObject { ["filePath"] = relativeFile }),
@@ -134,7 +132,7 @@ public class DaemonToolHostTests
         finally
         {
             Environment.CurrentDirectory = originalDirectory;
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -202,7 +200,7 @@ public class DaemonToolHostTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, []);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -230,7 +228,7 @@ public class DaemonToolHostTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -260,7 +258,7 @@ public class DaemonToolHostTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
@@ -268,7 +266,6 @@ public class DaemonToolHostTests
     public async Task DaemonToolHost_DaemonKilled_ReconnectsAndRetriesOnce()
     {
         var pipeName = DaemonProcesses.UniquePipeName();
-        var seen = new HashSet<int>();
         try
         {
             var links = new List<DaemonLink>();
@@ -277,14 +274,12 @@ public class DaemonToolHostTests
             await server.HandleRequestAsync(
                 ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath }));
             var killed = (await host.GetDaemonInfoAsync())!.ProcessId;
-            seen.Add(killed);
 
             // The host must know the connection is gone before the call: only then is a call run again.
-            DaemonProcesses.Kill(killed);
+            DaemonProcesses.Kill(pipeName, killed);
             await links[0].Disconnected.WaitAsync(TimeSpan.FromSeconds(30));
             var structure = Serialize(await server.HandleRequestAsync(ToolCall(2, "roslyn_get_project_structure", new JsonObject())));
             var replacement = (await host.GetDaemonInfoAsync())!.ProcessId;
-            seen.Add(replacement);
 
             ResultText(structure)["success"]!.GetValue<bool>().Should().BeTrue(structure);
             replacement.Should().NotBe(killed);
@@ -292,7 +287,7 @@ public class DaemonToolHostTests
         }
         finally
         {
-            DaemonProcesses.Kill(pipeName, seen);
+            DaemonProcesses.Kill(pipeName);
         }
     }
 
