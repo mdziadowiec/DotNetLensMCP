@@ -44,22 +44,7 @@ public class McpServer : IDisposable
         // Auto-load solution from environment variable (a file, or a directory holding one)
         var configuredPath = Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH");
         if (!string.IsNullOrEmpty(configuredPath))
-        {
-            try
-            {
-                var solutionPath = SolutionLocator.Find(null, configuredPath, null);
-                if (solutionPath != null)
-                {
-                    await LogAsync("Information", $"Auto-loading solution: {solutionPath}");
-                    await _host.CallToolAsync(
-                        "roslyn_load_solution", new ToolArguments(new JsonObject { ["solutionPath"] = solutionPath }));
-                }
-            }
-            catch (Exception ex)
-            {
-                await LogAsync("Warning", $"Failed to auto-load solution: {ex.Message}");
-            }
-        }
+            await AutoLoadSolutionAsync(configuredPath);
 
         // Main event loop - read from stdin, write to stdout
         using var reader = Console.In;
@@ -96,6 +81,29 @@ public class McpServer : IDisposable
             {
                 await LogAsync("Error", $"Error in main loop: {ex}");
             }
+        }
+    }
+
+    /// <summary>
+    /// Loads the solution that <c>DOTNET_SOLUTION_PATH</c> names, and logs a failure instead of throwing it.
+    /// </summary>
+    /// <param name="configuredPath">The value of <c>DOTNET_SOLUTION_PATH</c>: a solution file, or a directory holding one.</param>
+    internal async Task AutoLoadSolutionAsync(string configuredPath)
+    {
+        try
+        {
+            var solutionPath = SolutionLocator.Find(null, configuredPath, null);
+            if (solutionPath != null)
+            {
+                await LogAsync("Information", $"Auto-loading solution: {solutionPath}");
+                await _host.CallToolAsync(
+                    "roslyn_load_solution",
+                    new ToolArguments(new JsonObject { ["solutionPath"] = solutionPath }) { IsAutoLoad = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            await LogAsync("Warning", $"Failed to auto-load solution: {ex.Message}");
         }
     }
 

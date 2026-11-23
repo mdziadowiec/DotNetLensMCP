@@ -48,6 +48,10 @@ internal sealed class DaemonToolHost : IToolHost
     private DaemonLink? _daemon;
     private string? _solutionPath;
 
+    // Whether the current binding comes from the auto-load, which no client asked for. The first
+    // explicit load of that solution attaches, and clears it.
+    private bool _boundByAutoLoad;
+
     /// <summary>
     /// Creates a host that connects to, or starts, the daemon of each solution it loads.
     /// </summary>
@@ -161,13 +165,22 @@ internal sealed class DaemonToolHost : IToolHost
             return await InProcess.CallToolAsync(LoadTool, arguments);
         }
 
-        if (IsBoundTo(solutionPath))
+        // The auto-load binds the host, but no client asked for it: the first explicit load after
+        // it is the session's first deliberate load, so it attaches like a first load does.
+        var afterAutoLoad = _boundByAutoLoad && !arguments.IsAutoLoad && IsBoundTo(solutionPath);
+        _boundByAutoLoad = false;
+        if (afterAutoLoad)
+            return ParseResult(await AttachAsync(_daemon!));
+
+        if (!arguments.IsAutoLoad && IsBoundTo(solutionPath))
         {
             // A repeat load of the solution this host already uses: reload it from disk.
             return ParseResult(await InvokeAsync(_daemon!.Service.ReloadAsync));
         }
 
-        return ParseResult(await AttachAsync(await ConnectAsync(solutionPath)));
+        var result = ParseResult(await AttachAsync(await ConnectAsync(solutionPath)));
+        _boundByAutoLoad = arguments.IsAutoLoad;
+        return result;
     }
 
     /// <summary>

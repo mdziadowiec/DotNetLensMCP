@@ -263,6 +263,35 @@ public class DaemonToolHostTests
     }
 
     [Fact]
+    public async Task LoadSolution_AfterAutoLoad_AttachesOnceThenReloads()
+    {
+        var pipeName = DaemonProcesses.UniquePipeName();
+        try
+        {
+            using var host = CreateHost(pipeName);
+            using var server = new McpServer(host);
+            var load = ToolCall(1, "roslyn_load_solution", new JsonObject { ["solutionPath"] = MixedSamplePaths.SolutionPath });
+
+            await server.AutoLoadSolutionAsync(MixedSamplePaths.SolutionPath);
+            DaemonLogFile.CountFinishedLoads(pipeName).Should().Be(1, "the auto-load starts the daemon, which loads once");
+
+            var first = Serialize(await server.HandleRequestAsync(load));
+            ResultText(first)["success"]!.GetValue<bool>().Should().BeTrue(first);
+            DaemonLogFile.CountFinishedLoads(pipeName)
+                .Should().Be(1, "the first explicit load after the auto-load attaches to the workspace it just loaded");
+
+            var second = Serialize(await server.HandleRequestAsync(load));
+            ResultText(second)["success"]!.GetValue<bool>().Should().BeTrue(second);
+            DaemonLogFile.CountFinishedLoads(pipeName)
+                .Should().Be(2, "a second explicit load is a repeat load, which reloads");
+        }
+        finally
+        {
+            DaemonProcesses.Kill(pipeName);
+        }
+    }
+
+    [Fact]
     public async Task DaemonToolHost_DaemonKilled_ReconnectsAndRetriesOnce()
     {
         var pipeName = DaemonProcesses.UniquePipeName();

@@ -13,6 +13,12 @@ internal sealed class ToolArguments
     }
 
     /// <summary>
+    /// Gets whether the MCP server makes this call itself, to load the solution that
+    /// <c>DOTNET_SOLUTION_PATH</c> names, and not on behalf of the client.
+    /// </summary>
+    internal bool IsAutoLoad { get; init; }
+
+    /// <summary>
     /// Returns the arguments as a JSON object, or <see langword="null"/> when there are none.
     /// </summary>
     internal string? ToJsonString() => _arguments?.ToJsonString();
