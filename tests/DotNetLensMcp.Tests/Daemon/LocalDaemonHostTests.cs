@@ -227,6 +227,101 @@ public class LocalDaemonHostTests
     }
 
     [Fact]
+    public async Task AcceptFailures_Persistent_BackOffThenStopHost()
+    {
+        var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
+        var missingSolution = Path.Combine(Path.GetTempPath(), $"dotnet-lens-test-{Guid.NewGuid():N}", "Missing.sln");
+        var attempts = new List<TimeSpan>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await using var host = new LocalDaemonHost(missingSolution, pipeName, TimeSpan.FromMinutes(5))
+        {
+            AcceptBackoff = new AcceptBackoff(TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(80), maxConsecutiveFailures: 5),
+            WaitForConnection = (_, _) =>
+            {
+                lock (attempts)
+                    attempts.Add(clock.Elapsed);
+                return Task.FromException(new IOException("The pipe is broken."));
+            },
+        };
+
+        await host.StartAsync();
+        await host.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+
+        List<TimeSpan> seen;
+        lock (attempts)
+            seen = [.. attempts];
+        seen.Should().HaveCount(5, "the host gives up after five failures in a row");
+        var gaps = seen.Zip(seen.Skip(1), (a, b) => b - a).ToList();
+        int[] minimumMilliseconds = [15, 35, 75, 75];
+        for (var i = 0; i < gaps.Count; i++)
+            gaps[i].TotalMilliseconds.Should().BeGreaterThanOrEqualTo(minimumMilliseconds[i], $"failure {i + 1} waits before the next attempt");
+        File.ReadAllText(DaemonPaths.LogPathFor(pipeName)).Should().Contain("Listener failed, stopping");
+    }
+
+    [Fact]
+    public async Task AcceptFailures_SuccessInBetween_ResetsTheCount()
+    {
+        var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
+        var missingSolution = Path.Combine(Path.GetTempPath(), $"dotnet-lens-test-{Guid.NewGuid():N}", "Missing.sln");
+        var attempt = 0;
+        var firstWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Four failures, a real wait, four more failures, then real waits: with five allowed in a
+        // row, the second real wait comes only if the accepted connection reset the count. Each
+        // client connects once its wait has begun, so no failure disposes a connected instance.
+        await using var host = new LocalDaemonHost(missingSolution, pipeName, TimeSpan.FromMinutes(5))
+        {
+            AcceptBackoff = new AcceptBackoff(TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(5), maxConsecutiveFailures: 5),
+            WaitForConnection = (listener, ct) =>
+            {
+                switch (Interlocked.Increment(ref attempt))
+                {
+                    case (>= 1 and <= 4) or (>= 6 and <= 9):
+                        return Task.FromException(new IOException("The pipe is broken."));
+                    case 5:
+                        firstWait.TrySetResult();
+                        break;
+                    default:
+                        secondWait.TrySetResult();
+                        break;
+                }
+
+                return listener.WaitForConnectionAsync(ct);
+            },
+        };
+        await host.StartAsync();
+
+        await firstWait.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var (_, first) = await DaemonConnection.ConnectAsync(pipeName, null, TimeSpan.FromSeconds(10));
+        using var _ = first;
+        var secondWaitBegan = () => secondWait.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await secondWaitBegan.Should().NotThrowAsync("eight failures with an accept in between are not five in a row");
+        var (service, second) = await DaemonConnection.ConnectAsync(pipeName, null, TimeSpan.FromSeconds(10));
+        using var __ = second;
+        (await service.GetInfoAsync()).ProcessId.Should().Be(Environment.ProcessId);
+        host.Completion.IsCompleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AcceptBackoff_DoublesUpToTheCap_AndGivesUpAtTheLimit()
+    {
+        var backoff = new AcceptBackoff(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(1), maxConsecutiveFailures: 20);
+
+        var delays = Enumerable.Range(0, 19).Select(_ => backoff.Failed()).ToList();
+        var last = backoff.Failed();
+        backoff.Succeeded();
+        var afterReset = backoff.Failed();
+
+        delays.Take(6).Select(d => d!.Value.TotalMilliseconds).Should().Equal(50, 100, 200, 400, 800, 1000);
+        delays.Skip(6).Should().OnlyContain(d => d == TimeSpan.FromSeconds(1));
+        last.Should().BeNull("the twentieth failure in a row stops the listener");
+        afterReset.Should().Be(TimeSpan.FromMilliseconds(50), "an accepted connection resets the count");
+        AcceptBackoff.CreateDefault().Failed().Should().Be(TimeSpan.FromMilliseconds(50));
+    }
+
+    [Fact]
     public async Task Connect_PendingBeforeStart_ServesInitialLoad()
     {
         var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
@@ -246,15 +341,13 @@ public class LocalDaemonHostTests
         await using var daemon = await DaemonClientFactory.StartAsync(MixedSamplePaths.SolutionPath);
 
         // Clients that close at once can catch a listener before it waits for a connection, which
-        // surfaces as an IOException in the accept loop.
-        for (var round = 0; round < 20; round++)
+        // surfaces as an IOException in the accept loop. Each one in a row makes the loop wait
+        // longer, and the twentieth stops the host, so the test stays below that.
+        for (var round = 0; round < 10; round++)
         {
-            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
-            {
-                using var raw = new System.IO.Pipes.NamedPipeClientStream(
-                    ".", daemon.PipeName, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
-                await raw.ConnectAsync(10_000);
-            })));
+            using var raw = new System.IO.Pipes.NamedPipeClientStream(
+                ".", daemon.PipeName, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+            await raw.ConnectAsync(10_000);
         }
 
         var client = await daemon.ConnectAsync();

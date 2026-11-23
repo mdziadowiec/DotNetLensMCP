@@ -68,6 +68,17 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     public Task Completion => _completion.Task;
 
     /// <summary>
+    /// Waits for a client on a listener. A test seam: the default waits on the pipe.
+    /// </summary>
+    internal Func<NamedPipeServerStream, CancellationToken, Task> WaitForConnection { get; init; } =
+        static (listener, ct) => listener.WaitForConnectionAsync(ct);
+
+    /// <summary>
+    /// Paces the listener after failed waits for a client. A test seam.
+    /// </summary>
+    internal AcceptBackoff AcceptBackoff { get; init; } = AcceptBackoff.CreateDefault();
+
+    /// <summary>
     /// Gets the number of open client connections.
     /// </summary>
     public int ConnectedClients
@@ -246,15 +257,31 @@ public sealed class LocalDaemonHost : IAsyncDisposable
             {
                 try
                 {
-                    await listener.WaitForConnectionAsync(ct);
+                    await WaitForConnection(listener, ct);
                 }
                 catch (IOException ex)
                 {
                     // A client that opened this instance and closed it before the wait began
-                    // (a killed client, a probe) breaks only this instance.
+                    // (a killed client, a probe) breaks only this instance. Failures in a row wait
+                    // longer each time, and too many stop the daemon.
                     await listener.DisposeAsync();
                     _log.Write($"Discarded a connection that closed before it was accepted: {ex.Message}");
+                    var delay = AcceptBackoff.Failed()
+                        ?? throw new IOException("Waiting for a client failed too many times in a row.", ex);
+
+                    // The new instance keeps the pipe name in place during the wait, so a front-end
+                    // that connects meanwhile does not start a second daemon.
                     listener = CreateListener();
+                    try
+                    {
+                        await Task.Delay(delay, ct);
+                    }
+                    catch
+                    {
+                        await listener.DisposeAsync();
+                        throw;
+                    }
+
                     continue;
                 }
                 catch
@@ -263,6 +290,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
                     throw;
                 }
 
+                AcceptBackoff.Succeeded();
                 var accepted = listener;
                 try
                 {
