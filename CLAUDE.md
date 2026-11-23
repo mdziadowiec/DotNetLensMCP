@@ -31,7 +31,7 @@
 | `DotNetLens.Core/`                   | Library project: Roslyn workspace and all analysis code. No MCP types |
 | `DotNetLens.Mcp/`                    | Exe project: MCP front-end. Assembly/package/tool name stay `DotNetLensMcp` / `dotnetlens` |
 | `DotNetLens.Contracts/`              | Library project: front-end/daemon contract (`IDaemonService`, `IDaemonEvents`, DTOs, `ContractVersion`), `PipeNames`, `DaemonConnector` (connect-or-start), `DaemonLauncher` (detached spawn), `DaemonPaths`. No Roslyn reference |
-| `DotNetLens.Daemon/`                 | Exe project: shared daemon, assembly `DotNetLensDaemon`. One Roslyn workspace per solution served over a named pipe; one FIFO `RequestQueue`; per-connection overlays (`OverlayTracker`); log at `%TEMP%/dotnet-lens-daemon/<pipe>.log`. Not packable on its own; ships inside the `DotNetLensMcp` package |
+| `DotNetLens.Daemon/`                 | Exe project: shared daemon, assembly `DotNetLensDaemon`. One Roslyn workspace per solution served over a named pipe; one FIFO `RequestQueue`; per-connection overlays (`OverlayTracker`); accept-failure backoff (`AcceptBackoff`); log at `%TEMP%/dotnet-lens-daemon/<pipe>.log`, moved to `.log.old` at start above 5 MB. Not packable on its own; ships inside the `DotNetLensMcp` package |
 | `DotNetLens.Lsp/`                    | Exe project (experimental): LSP stdio front-end on the shared daemon; its code uses only Contracts (no Roslyn); assembly `DotNetLensLsp`; not packed or published, not counted in the 74 tools |
 | `DotNetLens.Core/RoslynService.cs`   | Workspace core, language helpers, compilation cache, source-generator handling |
 | `DotNetLens.Core/RoslynService/Language/`        | C#/VB strategy-pattern implementations; language-specific helpers   |
@@ -123,6 +123,8 @@ Version information lives in two files, one fact each:
 - `src/DotNetLens.Mcp/DotNetLens.Mcp.csproj` — `<PackageReleaseNotes>`
 
 The version is also part of the daemon pipe name (`dotnet-lens-{hash}-c{ContractVersion}-v{Version}`), so every version bump isolates new front-ends from daemons of the old build. Raise `PipeNames.ContractVersion` in `DotNetLens.Contracts` only when a change to `IDaemonService` / `IDaemonEvents` breaks older peers.
+
+The pipe name does not include the build folder, so isolation is by version only. A daemon of the same version started from a dev `bin\` folder, for example by a dev LSP front-end, or by the dev LSP probe (`tools/lsp-probe/`) while it runs, also serves the `publish\` MCP server for the same solution, and it locks that `bin\` folder (a rebuild fails to overwrite its files) until its idle exit. Stop that daemon, or wait for its idle timeout, before you rebuild; check its command line to see which folder it runs from.
 
 `origin` is the fork's public GitHub repo, but its workflows (`.github/workflows/`) run only on a GitHub release or a manual dispatch, and they still point to the old `src/DotNetLensMpc.csproj` path. Pushing does not publish anything. Publish manually.
 

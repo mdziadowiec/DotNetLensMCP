@@ -100,15 +100,17 @@ In daemon mode, the daemon reads `DOTNETLENS_ABSOLUTE_PATHS`, `ROSLYN_TIMEOUT_SE
 
 ## Shared Daemon
 
-From version 1.1.0, the Roslyn workspace runs in a separate process, `DotNetLensDaemon`, not in the MCP server. There is one daemon per solution and server version. Every front-end that works on that solution connects to it over a named pipe: the MCP server of each Claude Code session, and the experimental LSP front-end. The solution loads once, and all front-ends see the same workspace.
+From version 1.1.0, the Roslyn workspace runs in a separate process, `DotNetLensDaemon`, not in the MCP server. There is one daemon per solution and server version. Every front-end that works on that solution connects to it over a named pipe: the MCP server of each Claude Code session, and the experimental LSP front-end. The daemon loads the solution when it starts. A front-end that connects to a daemon that is already running uses the loaded workspace and does not load it again, so all front-ends see the same workspace.
 
 ### Lifetime
 
-- Nothing starts a daemon at session start. A daemon starts when a front-end first needs it:
+- A front-end connects to the daemon of its solution, and starts it if none is running:
   - on `roslyn_load_solution`;
-  - on the auto-load from `DOTNET_SOLUTION_PATH`;
+  - on the auto-load from `DOTNET_SOLUTION_PATH`, which runs when the MCP server starts;
   - on the LSP front-end's `initialized` notification.
-- Tool calls made before a solution is loaded, such as `health_check`, run in the MCP server and do not start a daemon.
+- Without `DOTNET_SOLUTION_PATH`, nothing starts a daemon at session start. Tool calls made before a solution is loaded, such as `health_check`, run in the MCP server and do not start a daemon.
+- Front-ends share a daemon only when they name the same solution file. The MCP server uses the solution you load, or the one that `DOTNET_SOLUTION_PATH` names. The LSP front-end uses the solution it is given or `DOTNET_SOLUTION_PATH`. Without either, it searches the editor's workspace folder and then its parent folders, and in a folder with several `.sln` or `.slnx` files it picks the one with the most projects. If a folder holds several solutions, make sure that MCP loads the same one.
+- When a session loads another solution, it connects to the daemon of that solution. The daemon of the first solution keeps its workspace in memory until its idle timeout.
 - The daemon is detached, so it outlives the session that started it. It exits after 10 minutes with no connected clients. Set another timeout with `DOTNET_LENS_DAEMON_IDLE_MINUTES`, or with the daemon's `--idle-minutes` argument.
 - The pipe name is `dotnet-lens-{hash}-c{contract}-v{version}`. The hash comes from the full solution path. Because the name contains the server version, a front-end never talks to a daemon from another build. An old daemon exits after its idle timeout.
 - `DOTNET_LENS_IN_PROCESS=1` turns the daemon off for the MCP server. Every tool then runs in the MCP server process, as before 1.1.0. The LSP front-end always uses the daemon.
@@ -120,19 +122,23 @@ The daemon inherits the environment of the front-end that started it. Front-ends
 
 ### Log
 
-The daemon never writes to stdout. It logs its start, solution loads, client connects and disconnects, the idle exit and errors to `%TEMP%/dotnet-lens-daemon/<pipe>.log`, where `<pipe>` is the pipe name.
+The daemon never writes to stdout. It logs its start, solution loads, client connects and disconnects, the idle exit and errors to `%TEMP%/dotnet-lens-daemon/<pipe>.log`, where `<pipe>` is the pipe name. When a daemon starts and the log is larger than 5 MB, the daemon renames it to `<pipe>.log.old`, which replaces any earlier one, and starts a new log.
 
 ### When the daemon stops
 
 - If the daemon exited or was killed before a tool call, the call starts a new daemon, waits until the daemon loads the same solution, and then runs. The call is retried once.
 - A call that was running when the daemon stopped is not run again, because it may already have changed files. It returns an error that says the connection was lost during the call and that its outcome is unknown. The next call reconnects.
-- The new daemon reads every file from disk. Run `roslyn_sync_documents` again if you need it.
+- The new daemon reads every file from disk. The LSP front-end sends the unsaved text of its open documents to the new daemon again. Text that you gave to an MCP session with `roslyn_sync_documents` is not sent again: run `roslyn_sync_documents` again if you need it.
 
 ### Behaviour changes in 1.1.0
 
 - **Load path.** In daemon mode, `roslyn_load_solution` resolves a relative path, or a folder, to the full path of the solution. For a folder, it picks the solution with the most projects. The response shows the full path.
 - **Auto-load from a folder.** When `DOTNET_SOLUTION_PATH` is a folder, the auto-load picks the `.sln` or `.slnx` with the most projects. Ties go to the first path in ordinal order. Before 1.1.0, it took the first `.sln` file. This applies in both modes.
-- **Reload.** `roslyn_load_solution` on a running daemon reloads the solution. The reload drops the unsaved editor text that LSP clients sent, and the LSP front-end then sends its open buffers again. Until it does, MCP tools can see the disk text of a file that has unsaved changes in the editor.
+- **First load attaches.** A session's first `roslyn_load_solution`, and the auto-load, connect to the daemon of the solution. If that daemon is already running, because another session or the LSP front-end started it, or because a session ended less than the idle timeout ago, the session uses its loaded workspace and does not load the solution again. The response is the result of the daemon's own load. If that load failed, the session loads the solution again.
+- **Stale workspace after attach.** A daemon that was already running keeps the workspace it has. It does not see files that were changed on disk outside an editor while it ran, for example by `git checkout`. Run `roslyn_sync_documents`, or call `roslyn_load_solution` a second time in the same session, which reloads the solution.
+- **Reload.** A second `roslyn_load_solution` for the same solution in the same session reloads it from disk (the auto-load counts as the first), for every front-end of the daemon. The reload drops the unsaved editor text that LSP clients sent, and the LSP front-end then sends its open buffers again. Until it does, MCP tools can see the disk text of a file that has unsaved changes in the editor.
+- **Relative file paths.** A relative `filePath` or `contextFilePath` is resolved against the working directory of the MCP server, as before 1.1.0, although the daemon runs in another folder. In daemon mode, an error about such a file shows its full path.
+- **Write tools that do not update the workspace.** `format_document_batch`, `organize_usings_batch`, `add_null_checks` and `generate_equality_members` with `preview: false` write the files to disk but do not change the workspace, as before 1.1.0. Other tools, and the LSP front-end, see the old text until you run `roslyn_sync_documents`, and the LSP front-end does not publish new diagnostics for those files.
 - **Closed editor sessions.** When an LSP session ends, the daemon reads each file whose unsaved text that session sent from disk again.
 
 ### Stopping daemons
