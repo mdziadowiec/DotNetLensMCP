@@ -252,7 +252,8 @@ public class LocalDaemonHostTests
             seen = [.. attempts];
         seen.Should().HaveCount(5, "the host gives up after five failures in a row");
         var gaps = seen.Zip(seen.Skip(1), (a, b) => b - a).ToList();
-        int[] minimumMilliseconds = [15, 35, 75, 75];
+        // The nominal waits, 20, 40, 80 and 80 ms, less one 15.6 ms Windows timer tick.
+        int[] minimumMilliseconds = [4, 24, 64, 64];
         for (var i = 0; i < gaps.Count; i++)
             gaps[i].TotalMilliseconds.Should().BeGreaterThanOrEqualTo(minimumMilliseconds[i], $"failure {i + 1} waits before the next attempt");
         File.ReadAllText(DaemonPaths.LogPathFor(pipeName)).Should().Contain("Listener failed, stopping");
