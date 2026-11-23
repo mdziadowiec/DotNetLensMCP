@@ -47,6 +47,10 @@ internal static class Program
             return 0;
         }
 
+        // Only the owner of the pipe rolls the log over, so a copy that lost the mutex, or the
+        // --detach launcher, never moves the log of a daemon that is running.
+        log.RollOver(DaemonLog.DefaultMaxBytes);
+
         try
         {
             if (!RegisterMSBuild(log, solutionPath))
