@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>14.0</LangVersion>
-    <RoslynVersion>5.0.0</RoslynVersion>
+    <RoslynVersion>5.12.0</RoslynVersion>
 
     <!-- The one product version. Stamps every src/ assembly, so health_check (DotNetLens.Core)
          and MCP initialize (DotNetLensMcp) report the same number. Release notes stay in

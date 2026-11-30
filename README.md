@@ -98,6 +98,12 @@ If `DOTNET_SOLUTION_PATH` is not set, you must call the `load_solution` tool bef
 
 In daemon mode, the daemon reads `DOTNETLENS_ABSOLUTE_PATHS`, `ROSLYN_TIMEOUT_SECONDS`, `ROSLYN_MAX_DIAGNOSTICS` and `ROSLYN_ENABLE_SEMANTIC_CACHE` from the environment of the front-end that started it. See [Shared Daemon](#shared-daemon).
 
+### Source generators from the .NET SDK
+
+The .NET SDK ships source generators, such as the one that turns `.razor` files into component classes, built against its own C# compiler. Roslyn does not load a generator built against a newer compiler than its own, so the code it would generate is missing: types are not found, and code that uses them shows false errors. DotNetLens uses Roslyn 5.12, which runs the generators of SDK 11.0.100 and older.
+
+When a solution's SDK is newer, the `roslyn_load_solution` result and `roslyn_health_check` list the affected assemblies under `analyzersNeedingNewerCompiler`, with the compiler version each needs and the projects that use it. Update DotNetLens to a build with a newer Roslyn. The SDK a solution uses follows its `global.json`; without one, it is the newest installed SDK.
+
 ## Shared Daemon
 
 From version 1.1.0, the Roslyn workspace runs in a separate process, `DotNetLensDaemon`, not in the MCP server. There is one daemon per solution and server version. Every front-end that works on that solution connects to it over a named pipe: the MCP server of each Claude Code session, and the experimental LSP front-end. The daemon loads the solution when it starts. A front-end that connects to a daemon that is already running uses the loaded workspace and does not load it again, so all front-ends see the same workspace.
@@ -467,7 +473,7 @@ dotnet test
 dotnet test --filter "FullyQualifiedName~VbNetTests"
 ```
 
-The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations. `OverloadAndConversionTests` uses its overloads (`CsSample/TextJoiner.cs`) and VB.NET structure (`VbNetSample/Measurement.vb`), and `CallGraphShapeTests` its call diamond and cycle (`CsSample/CallShapes.cs`). `MultiTargetTests` loads `TestSolutions/MultiTarget/`, one project that targets net8.0 and net10.0, and checks that tools report what its files declare and reference once, not once per target. Restore it once (`dotnet restore tests/DotNetLensMcp.Tests/TestSolutions/MultiTarget/MultiTarget.sln`) before you run the tests; like the other fixtures, its `obj` folder is not committed.
+The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations. `OverloadAndConversionTests` uses its overloads (`CsSample/TextJoiner.cs`) and VB.NET structure (`VbNetSample/Measurement.vb`), and `CallGraphShapeTests` its call diamond and cycle (`CsSample/CallShapes.cs`). `MultiTargetTests` loads `TestSolutions/MultiTarget/`, one project that targets net8.0 and net10.0, and checks that tools report what its files declare and reference once, not once per target. `RazorTests` loads `TestSolutions/RazorSample/`, a Razor class library whose C# code uses a component from a `.razor` file. Restore these fixtures the same way. Restore it once (`dotnet restore tests/DotNetLensMcp.Tests/TestSolutions/MultiTarget/MultiTarget.sln`) before you run the tests; like the other fixtures, its `obj` folder is not committed.
 
 ## Credits
 

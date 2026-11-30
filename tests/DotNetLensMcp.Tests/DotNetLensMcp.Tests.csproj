@@ -38,19 +38,4 @@
     <None Include="TestSolutions\**" />
   </ItemGroup>
 
-  <Target Name="CopyBuildHostAfterBuild" AfterTargets="Build">
-    <PropertyGroup>
-      <_RoslynVersion>5.0.0</_RoslynVersion>
-      <_BuildHostSrc>$(NuGetPackageRoot)microsoft.codeanalysis.workspaces.msbuild\$(_RoslynVersion)\contentFiles\any\any\BuildHost-netcore</_BuildHostSrc>
-      <!-- Fallback to the project-local NuGet cache used on this machine -->
-      <_BuildHostSrc Condition="!Exists('$(_BuildHostSrc)')">D:\.nuget\packages\microsoft.codeanalysis.workspaces.msbuild\$(_RoslynVersion)\contentFiles\any\any\BuildHost-netcore</_BuildHostSrc>
-    </PropertyGroup>
-    <ItemGroup>
-      <_BuildHostFiles Include="$(_BuildHostSrc)\**\*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(_BuildHostFiles)"
-          DestinationFiles="@(_BuildHostFiles->'$(OutputPath)BuildHost-netcore\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-  </Target>
-
 </Project>

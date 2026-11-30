@@ -1,0 +1,11 @@
+@namespace RazorLib
+
+<button @onclick="Increment">Clicked @Count times</button>
+
+@code {
+    [Parameter] public int Start { get; set; }
+
+    public int Count { get; private set; }
+
+    private void Increment() => Count++;
+}

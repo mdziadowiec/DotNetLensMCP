@@ -20,6 +20,7 @@ public partial class RoslynService : IDisposable
     private readonly bool _useAbsolutePaths;
 
     private DateTime? _solutionLoadedAt;
+    private IReadOnlyList<AnalyzerNeedingNewerCompiler> _analyzersNeedingNewerCompiler = [];
 
     private static readonly CSharpSyntaxStrategy _csSyntax = new();
     private static readonly VbNetSyntaxStrategy  _vbSyntax = new();
@@ -649,13 +650,18 @@ public partial class RoslynService : IDisposable
         if (strippedCount > 0)
             Console.Error.WriteLine($"[Warning] Stripped {strippedCount} UnresolvedAnalyzerReference(s) — analyzer NuGet packages not restored. Run 'dotnet restore' if analyzer diagnostics are needed.");
 
+        _analyzersNeedingNewerCompiler = FindAnalyzersNeedingNewerCompiler(_solution);
+        foreach (var analyzer in _analyzersNeedingNewerCompiler)
+            Console.Error.WriteLine($"[Warning] {analyzer.Assembly} needs Roslyn {analyzer.RequiredCompilerVersion}; this server runs {ServerCompilerVersion}. Its source generators do not run.");
+
         return CreateSuccessResponse(
             data: new
             {
                 solutionPath,
                 projectCount,
                 documentCount,
-                unresolvedAnalyzerReferencesStripped = strippedCount
+                unresolvedAnalyzerReferencesStripped = strippedCount,
+                analyzersNeedingNewerCompiler = DescribeAnalyzersNeedingNewerCompiler()
             },
             suggestedNextTools: new[]
             {
@@ -664,6 +670,103 @@ public partial class RoslynService : IDisposable
                 "get_diagnostics to check for issues"
             }
         );
+    }
+
+    /// <summary>
+    /// An analyzer assembly built against a newer Roslyn than the one this server runs. Roslyn does
+    /// not load such an assembly, so its source generators do not run and the code they would
+    /// generate is missing from the workspace: Razor components, for example.
+    /// </summary>
+    internal sealed record AnalyzerNeedingNewerCompiler(
+        string Assembly, string Path, Version RequiredCompilerVersion, IReadOnlyList<string> Projects);
+
+    internal static Version ServerCompilerVersion { get; } = typeof(Compilation).Assembly.GetName().Version!;
+
+    /// <summary>
+    /// Finds the analyzer assemblies of <paramref name="solution"/> that reference a newer
+    /// <c>Microsoft.CodeAnalysis</c> than this server runs, by reading their metadata.
+    /// </summary>
+    /// <remarks>
+    /// The SDK ships its source generators, such as Razor's, built against its own compiler. A
+    /// newer SDK than this server's Roslyn makes them fail to load, which Roslyn reports only as
+    /// a warning that the workspace never shows.
+    /// </remarks>
+    internal static List<AnalyzerNeedingNewerCompiler> FindAnalyzersNeedingNewerCompiler(Solution solution)
+    {
+        var result = new List<AnalyzerNeedingNewerCompiler>();
+        var byPath = solution.Projects
+            .SelectMany(project => project.AnalyzerReferences
+                .Where(reference => !string.IsNullOrEmpty(reference.FullPath))
+                .Select(reference => (Path: reference.FullPath!, Project: ProjectBaseName(project.Name))))
+            .GroupBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in byPath)
+        {
+            var required = ReferencedCompilerVersion(group.Key);
+            if (required == null || required <= ServerCompilerVersion)
+                continue;
+
+            result.Add(new AnalyzerNeedingNewerCompiler(
+                System.IO.Path.GetFileName(group.Key),
+                group.Key,
+                required,
+                group.Select(entry => entry.Project).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList()));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The version of <c>Microsoft.CodeAnalysis</c> that the assembly at <paramref name="path"/> references.
+    /// </summary>
+    /// <returns><see langword="null"/> when it references none, or the file cannot be read as an assembly.</returns>
+    internal static Version? ReferencedCompilerVersion(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var peReader = new System.Reflection.PortableExecutable.PEReader(stream);
+            if (!peReader.HasMetadata)
+                return null;
+
+            var metadata = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(peReader);
+            foreach (var handle in metadata.AssemblyReferences)
+            {
+                var reference = metadata.GetAssemblyReference(handle);
+                if (metadata.StringComparer.Equals(reference.Name, "Microsoft.CodeAnalysis"))
+                    return reference.Version;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The analyzers found by <see cref="FindAnalyzersNeedingNewerCompiler"/>, for a tool response;
+    /// <see langword="null"/> when there are none.
+    /// </summary>
+    private object? DescribeAnalyzersNeedingNewerCompiler()
+    {
+        if (_analyzersNeedingNewerCompiler.Count == 0)
+            return null;
+
+        const int maxProjects = 10;
+        return new
+        {
+            serverCompilerVersion = ServerCompilerVersion.ToString(),
+            impact = "Roslyn does not load these assemblies, so their source generators do not run and the code they generate (Razor components, for example) is missing. Update DotNetLens to a build with a newer Roslyn.",
+            assemblies = _analyzersNeedingNewerCompiler.Select(analyzer => new
+            {
+                assembly = analyzer.Assembly,
+                path = analyzer.Path,
+                requiredCompilerVersion = analyzer.RequiredCompilerVersion.ToString(),
+                projectCount = analyzer.Projects.Count,
+                projects = analyzer.Projects.Take(maxProjects)
+            })
+        };
     }
 
     /// MSBuildWorkspace creates UnresolvedAnalyzerReference objects for analyzer packages whose DLLs
@@ -910,6 +1013,7 @@ public partial class RoslynService : IDisposable
                 indexed = true,
                 cacheSize = _documentCache.Count
             },
+            analyzersNeedingNewerCompiler = DescribeAnalyzersNeedingNewerCompiler(),
             capabilities = new
             {
                 findReferences = true,

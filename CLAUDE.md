@@ -136,6 +136,8 @@ Increment `<Version>` in `src/Directory.Build.props`, then prepend a new entry t
 
 Version guidance: minor bump (x.Y.0) for new features, patch (x.y.Z) for fixes.
 
+`RoslynVersion` in `src/Directory.Build.props` must be at least the compiler version that the newest .NET SDK's source generators reference, or Razor components and other generated code go missing. `roslyn_health_check` lists any analyzer assembly that needs a newer one under `analyzersNeedingNewerCompiler`. Raising it can also require a newer `Microsoft.Build.Framework` pin in `DotNetLens.Core.csproj` and the benchmark project.
+
 **2. Build**
 
 ```powershell
@@ -144,10 +146,12 @@ dotnet build --configuration Release
 
 **3. Run tests**
 
-The test project requires `BuildHost-netcore` files in its output directory. The
-`CopyBuildHostAfterBuild` target in `tests/DotNetLensMcp.Tests/DotNetLensMcp.Tests.csproj`
-handles this automatically on a full build. If tests fail with
-_"The build host could not be found"_, force a rebuild of the test project:
+The test project requires `BuildHost-netcore` files in its output directory. They come
+from its reference to `DotNetLens.Daemon`, whose copy-to-output items take them from the
+`Microsoft.CodeAnalysis.Workspaces.MSBuild` package of `$(RoslynVersion)`. If tests fail with
+_"The build host could not be found"_, or after a Roslyn version change, delete
+`tests/DotNetLensMcp.Tests/bin/Release/net10.0/BuildHost-netcore` (the copy keeps files that
+look newer) and rebuild the test project:
 
 ```powershell
 dotnet build tests/DotNetLensMcp.Tests/DotNetLensMcp.Tests.csproj --configuration Release --no-incremental
