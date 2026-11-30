@@ -1118,10 +1118,11 @@ public partial class RoslynService : IDisposable
             return Task.FromResult(cached);
 
         // Find document in solution
-        var document = _solution!.Projects
-            .SelectMany(p => p.Documents)
-            .FirstOrDefault(d => d.FilePath != null &&
-                string.Equals(Path.GetFullPath(d.FilePath), Path.GetFullPath(filePath), PathComparison));
+        var documents = _solution!.Projects.SelectMany(p => p.Documents).Where(d => d.FilePath != null).ToList();
+        var document = CandidateFullPaths(filePath)
+            .Select(candidate => documents.FirstOrDefault(d =>
+                string.Equals(Path.GetFullPath(d.FilePath!), candidate, PathComparison)))
+            .FirstOrDefault(d => d != null);
 
         if (document == null)
             throw new FileNotFoundException($"Document not found in solution: {filePath}");
@@ -1134,6 +1135,24 @@ public partial class RoslynService : IDisposable
         }
 
         return Task.FromResult(document);
+    }
+
+    /// <summary>
+    /// The absolute paths a file path argument can mean, most likely first.
+    /// </summary>
+    /// <remarks>
+    /// A relative path is tried against the working directory, then against the solution folder,
+    /// which the paths in tool results are relative to.
+    /// </remarks>
+    private IEnumerable<string> CandidateFullPaths(string filePath)
+    {
+        yield return Path.GetFullPath(filePath);
+        if (Path.IsPathFullyQualified(filePath))
+            yield break;
+
+        var solutionDirectory = Path.GetDirectoryName(_solution?.FilePath);
+        if (!string.IsNullOrEmpty(solutionDirectory))
+            yield return Path.GetFullPath(filePath, solutionDirectory);
     }
 
     private sealed record DocumentAnalysisContext(

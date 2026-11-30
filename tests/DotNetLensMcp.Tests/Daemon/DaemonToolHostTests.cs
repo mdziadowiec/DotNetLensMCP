@@ -137,9 +137,23 @@ public class DaemonToolHostTests
     }
 
     [Fact]
-    public void ResolvePathArguments_ChangesOnlyRelativeFilePaths()
+    public void ResolvePathArguments_ChangesOnlyRelativePathsOfFilesInTheWorkingDirectory()
     {
-        var workingDirectory = Path.Combine(Path.GetTempPath(), "dotnet-lens-cwd");
+        var workingDirectory = Path.Combine(Path.GetTempPath(), $"dotnet-lens-cwd-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(workingDirectory, "src"));
+        File.WriteAllText(Path.Combine(workingDirectory, "src", "Foo.cs"), "");
+        try
+        {
+            AssertResolvedPathArguments(workingDirectory);
+        }
+        finally
+        {
+            Directory.Delete(workingDirectory, recursive: true);
+        }
+    }
+
+    private static void AssertResolvedPathArguments(string workingDirectory)
+    {
         var absolute = Path.Combine(Path.GetTempPath(), "Absolute.cs");
         var arguments = new JsonObject
         {
@@ -160,6 +174,10 @@ public class DaemonToolHostTests
         resolved["scope"]!.GetValue<string>().Should().Be("file:Foo.cs");
         resolved["line"]!.GetValue<int>().Should().Be(3);
         DaemonToolHost.ResolvePathArguments(null, workingDirectory).Should().BeNull();
+
+        // src/Missing.cs names no file in the working directory, so it stays relative for the daemon.
+        var missing = """{"filePath":"src/Missing.cs"}""";
+        DaemonToolHost.ResolvePathArguments(missing, workingDirectory).Should().Be(missing);
         foreach (var unchanged in new[] { """{"filePath":""}""", """{"filePath":42}""", """{"line":1}""" })
             DaemonToolHost.ResolvePathArguments(unchanged, workingDirectory).Should().Be(unchanged);
     }

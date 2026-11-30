@@ -161,6 +161,19 @@ public class InfrastructureTests : RoslynServiceTestBase
     }
 
     [Fact]
+    public async Task RelativePathFromAResult_WorksAsAnArgument()
+    {
+        // The test's working directory is its bin folder, so the path resolves only against the solution folder.
+        var search = await Service.SearchSymbolsAsync("RoslynService", kind: "Class", maxResults: 1);
+        var relativePath = GetData(search)["results"]![0]!["location"]!["filePath"]!.Value<string>()!;
+        File.Exists(Path.GetFullPath(relativePath)).Should().BeFalse("the test needs a working directory other than the solution folder");
+
+        var result = await Service.GetFileOverviewAsync(relativePath);
+
+        GetData(result)["filePath"]!.Value<string>().Should().Be(relativePath);
+    }
+
+    [Fact]
     public async Task SyncDocuments_WithNoFiles_SyncsAllDocuments()
     {
         // Act - sync all documents (no specific files)

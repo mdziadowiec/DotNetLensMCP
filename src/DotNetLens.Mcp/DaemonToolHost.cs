@@ -98,13 +98,15 @@ internal sealed class DaemonToolHost : IToolHost
     }
 
     /// <summary>
-    /// Makes every relative file path argument absolute against <paramref name="workingDirectory"/>,
-    /// so that the daemon, which runs in another folder, opens the file an in-process call would.
+    /// Makes each relative file path argument that names a file in <paramref name="workingDirectory"/>
+    /// absolute, so that the daemon, which runs in another folder, opens the file an in-process call would.
     /// </summary>
     /// <remarks>
-    /// Only <c>filePath</c> and <c>contextFilePath</c> resolve against the working directory. The
-    /// other path arguments resolve the same way in every process: <c>filePaths</c> against the
-    /// solution folder, <c>projectPath</c> by exact match, and a <c>file:</c> scope by suffix.
+    /// Only <c>filePath</c> and <c>contextFilePath</c> resolve against the working directory. A
+    /// relative path that names no file there stays relative: the daemon then tries it against the
+    /// solution folder, as an in-process call does, since tool results give paths relative to it.
+    /// The other path arguments resolve the same way in every process: <c>filePaths</c> and
+    /// <c>projectPath</c> against the solution folder, and a <c>file:</c> scope by suffix.
     /// Absolute paths, empty strings, values that are not strings and paths that are not valid are
     /// left as they are, so the daemon reports them as an in-process call does.
     /// </remarks>
@@ -139,8 +141,12 @@ internal sealed class DaemonToolHost : IToolHost
 
             try
             {
-                arguments[name] = Path.GetFullPath(path, workingDirectory);
-                changed = true;
+                var fullPath = Path.GetFullPath(path, workingDirectory);
+                if (File.Exists(fullPath))
+                {
+                    arguments[name] = fullPath;
+                    changed = true;
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
