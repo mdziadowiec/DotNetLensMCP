@@ -334,7 +334,7 @@ public class CustomToolTests : RoslynServiceTestBase
         // Act
         var result = await Service.AnalyzeMethodAsync(
             typeName: "RoslynService",
-            methodName: "FindTypeByNameAsync",
+            methodName: "ResolveTypeAsync",
             includeCallers: true,
             includeOutgoingCalls: true,
             maxCallers: 5,

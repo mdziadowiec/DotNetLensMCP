@@ -13,16 +13,9 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Type not found: {typeName}",
-                hint: "Use search_symbols to find the correct type name",
-                context: new { typeName }
-            );
-        }
+            return typeError!;
 
         // Find all methods with matching name
         var methods = type.GetMembers(methodName)

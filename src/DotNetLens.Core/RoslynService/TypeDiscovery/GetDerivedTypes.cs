@@ -24,15 +24,9 @@ public partial class RoslynService
             );
         }
 
-        var baseType = await FindTypeByNameAsync(baseTypeName);
+        var (baseType, baseTypeError) = await ResolveTypeAsync(baseTypeName, "Base type");
         if (baseType == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Base type '{baseTypeName}' not found",
-                hint: "Try using fully-qualified name or use search_symbols to find available types"
-            );
-        }
+            return baseTypeError!;
 
         using var cts = CreateTimeoutCts();
         var derivedTypes = await SymbolFinder.FindDerivedClassesAsync(

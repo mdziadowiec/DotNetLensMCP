@@ -19,9 +19,9 @@ public partial class RoslynService
         if (direction is not ("callers" or "callees" or "both"))
             return CreateErrorResponse(ErrorCodes.InvalidParameter, "direction must be 'callers', 'callees', or 'both'");
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-            return CreateErrorResponse(ErrorCodes.TypeNotFound, $"Type '{typeName}' not found");
+            return typeError!;
 
         var rootMethod = type.GetMembers(methodName).OfType<IMethodSymbol>().FirstOrDefault();
         if (rootMethod == null)

@@ -50,9 +50,9 @@ public partial class RoslynService
         if (string.IsNullOrWhiteSpace(typeName))
             return CreateErrorResponse(ErrorCodes.InvalidParameter, "typeName is required");
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-            return CreateErrorResponse(ErrorCodes.TypeNotFound, $"Type '{typeName}' not found");
+            return typeError!;
 
         var operators = type.GetMembers()
             .OfType<IMethodSymbol>()

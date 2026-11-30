@@ -27,16 +27,9 @@ public partial class RoslynService
             );
         }
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Type '{typeName}' not found",
-                hint: "Try using fully-qualified name (e.g., 'MyNamespace.MyClass') or check spelling. Use search_symbols to find available types.",
-                context: new { typeName }
-            );
-        }
+            return typeError!;
 
         // Collect members
         var allMembers = new List<ISymbol>();

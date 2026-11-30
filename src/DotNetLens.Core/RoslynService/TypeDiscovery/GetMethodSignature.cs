@@ -32,15 +32,9 @@ public partial class RoslynService
             );
         }
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Type '{typeName}' not found",
-                hint: "Try using fully-qualified name or use get_type_members to list available types"
-            );
-        }
+            return typeError!;
 
         // Find all methods with this name (including inherited)
         var methods = new List<IMethodSymbol>();

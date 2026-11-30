@@ -10,6 +10,7 @@ public static class ErrorCodes
     public const string FileNotInSolution = "FILE_NOT_IN_SOLUTION";
     public const string SymbolNotFound = "SYMBOL_NOT_FOUND";
     public const string TypeNotFound = "TYPE_NOT_FOUND";
+    public const string AmbiguousType = "AMBIGUOUS_TYPE";
     public const string NotAType = "NOT_A_TYPE";
     public const string NotAMethod = "NOT_A_METHOD";
     public const string AnalysisFailed = "ANALYSIS_FAILED";

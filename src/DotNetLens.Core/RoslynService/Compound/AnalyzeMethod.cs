@@ -27,14 +27,9 @@ public partial class RoslynService
             );
         }
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Type '{typeName}' not found"
-            );
-        }
+            return typeError!;
 
         var method = type.GetMembers(methodName).OfType<IMethodSymbol>().FirstOrDefault();
         if (method == null)

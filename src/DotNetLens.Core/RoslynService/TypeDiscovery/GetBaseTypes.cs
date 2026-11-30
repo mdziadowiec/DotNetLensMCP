@@ -20,15 +20,9 @@ public partial class RoslynService
             );
         }
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Type '{typeName}' not found",
-                hint: "Try using fully-qualified name or use search_symbols to find available types"
-            );
-        }
+            return typeError!;
 
         // Walk up the inheritance chain
         var baseTypes = new List<object>();

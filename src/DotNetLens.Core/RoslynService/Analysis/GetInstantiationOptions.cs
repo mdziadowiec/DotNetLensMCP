@@ -11,16 +11,9 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var type = await FindTypeByNameAsync(typeName);
+        var (type, typeError) = await ResolveTypeAsync(typeName);
         if (type == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Type not found: {typeName}",
-                hint: "Use fully qualified name like Namespace.ClassName",
-                context: new { typeName }
-            );
-        }
+            return typeError!;
 
         // Get constructors
         var constructors = type.Constructors

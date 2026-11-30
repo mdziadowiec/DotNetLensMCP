@@ -11,27 +11,13 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var source = await FindTypeByNameAsync(sourceType);
+        var (source, sourceError) = await ResolveTypeAsync(sourceType, "Source type");
         if (source == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Source type not found: {sourceType}",
-                hint: "Use fully qualified name or check spelling",
-                context: new { sourceType }
-            );
-        }
+            return sourceError!;
 
-        var target = await FindTypeByNameAsync(targetType);
+        var (target, targetError) = await ResolveTypeAsync(targetType, "Target type");
         if (target == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.TypeNotFound,
-                $"Target type not found: {targetType}",
-                hint: "Use fully qualified name or check spelling",
-                context: new { targetType }
-            );
-        }
+            return targetError!;
 
         var compilation = await GetProjectCompilationAsync(_solution!.Projects.First());
         if (compilation == null)

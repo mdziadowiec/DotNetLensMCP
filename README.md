@@ -417,7 +417,7 @@ With `DOTNET_LENS_IN_PROCESS=1`, `DotNetLensMcp` runs the tools on its own Rosly
 | `src/DotNetLens.Mcp/ToolCatalog.cs` | MCP tool definitions and input schemas |
 | `src/DotNetLens.Mcp/IToolHost.cs`, `InProcessToolHost.cs`, `DaemonToolHost.cs` | Where MCP tool calls run: on the shared daemon (default; reconnects when the daemon stops), or in the MCP server process (`DOTNET_LENS_IN_PROCESS=1`) |
 | `tools/lsp-probe/Invoke-LspProbe.ps1` | Runs a headless Claude Code session with the LSP server as a dev plugin and keeps the wire log, the transcripts and the daemon log; stops the daemon it started at the end |
-| `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`) |
+| `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`, and `AMBIGUOUS_TYPE`, which lists the candidates when a type name matches several types) |
 
 ### Adding New Tools
 

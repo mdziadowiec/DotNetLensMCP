@@ -230,44 +230,118 @@ public partial class RoslynService : IDisposable
 
 
     /// <summary>
-    /// Finds a type by name, trying multiple resolution strategies.
-    /// Supports fully-qualified names, simple names, and Godot namespace prefixing.
+    /// Finds the one type that a name given to a tool refers to.
     /// </summary>
-    private async Task<INamedTypeSymbol?> FindTypeByNameAsync(string typeName)
+    /// <remarks>
+    /// The stages run in order across the whole solution, and a later stage runs only when an
+    /// earlier one found nothing, so an exact name in any project beats a partial one in another:
+    /// <list type="number">
+    /// <item>The full metadata name, such as <c>Ns.Outer+Inner</c>, in source or in a referenced assembly.</item>
+    /// <item>A source type whose name equals the name given, or whose qualified name ends with it (<c>Daemon.RequestQueue</c>).</item>
+    /// <item>A source type whose name contains the name given.</item>
+    /// </list>
+    /// A stage that finds several different types reports them, rather than picking one.
+    /// </remarks>
+    /// <param name="typeName">The name the tool was given.</param>
+    /// <param name="role">How the error message names the type, such as <c>Base type</c>.</param>
+    /// <returns>The type, or an error response: <c>TYPE_NOT_FOUND</c> or <c>AMBIGUOUS_TYPE</c>.</returns>
+    private async Task<(INamedTypeSymbol? Type, object? Error)> ResolveTypeAsync(string typeName, string role = "Type")
     {
         EnsureSolutionLoaded();
+        using var cts = CreateTimeoutCts();
 
+        INamedTypeSymbol? metadataMatch = null;
         foreach (var project in _solution!.Projects)
         {
             var compilation = await GetProjectCompilationAsync(project);
             if (compilation == null) continue;
 
-            // Strategy 1: Fully-qualified metadata name
-            var type = compilation.GetTypeByMetadataName(typeName);
-            if (type != null) return type;
+            // "Godot." is kept from the upstream project, which targeted Godot game code.
+            var type = compilation.GetTypeByMetadataName(typeName)
+                ?? compilation.GetTypeByMetadataName($"Godot.{typeName}");
+            if (type == null) continue;
+            if (type.Locations.Any(loc => loc.IsInSource)) return (type, null);
+            metadataMatch ??= type;
+        }
+        if (metadataMatch != null) return (metadataMatch, null);
 
-            // Strategy 2: Common Godot namespace prefix
-            type = compilation.GetTypeByMetadataName($"Godot.{typeName}");
-            if (type != null) return type;
+        var simpleName = typeName[(typeName.LastIndexOf('.') + 1)..];
+        var qualifiedSuffix = "." + typeName;
 
-            // Strategy 3: Search by simple name (case-insensitive)
-            var symbols = compilation.GetSymbolsWithName(
-                name => name.Equals(typeName, StringComparison.OrdinalIgnoreCase),
-                SymbolFilter.Type);
+        var exact = await FindSourceTypesAsync(
+            name => name.Equals(simpleName, StringComparison.OrdinalIgnoreCase),
+            type =>
+            {
+                var qualified = QualifiedName(type);
+                return qualified.Equals(typeName, StringComparison.OrdinalIgnoreCase)
+                    || qualified.EndsWith(qualifiedSuffix, StringComparison.OrdinalIgnoreCase)
+                    || typeName == simpleName;
+            },
+            cts.Token);
 
-            var found = symbols.OfType<INamedTypeSymbol>().FirstOrDefault();
-            if (found != null) return found;
+        var candidates = exact.Count > 0
+            ? exact
+            : await FindSourceTypesAsync(
+                name => name.Contains(simpleName, StringComparison.OrdinalIgnoreCase),
+                _ => true,
+                cts.Token);
 
-            // Strategy 4: Partial match (contains)
-            symbols = compilation.GetSymbolsWithName(
-                name => name.Contains(typeName, StringComparison.OrdinalIgnoreCase),
-                SymbolFilter.Type);
+        if (candidates.Count == 1)
+            return (candidates[0], null);
 
-            found = symbols.OfType<INamedTypeSymbol>().FirstOrDefault();
-            if (found != null) return found;
+        if (candidates.Count == 0)
+        {
+            return (null, CreateErrorResponse(
+                ErrorCodes.TypeNotFound,
+                $"{role} '{typeName}' not found",
+                hint: "Pass the fully qualified name (Namespace.Type), or find the type with search_symbols.",
+                context: new { typeName }));
         }
 
-        return null;
+        const int maxCandidates = 20;
+        return (null, CreateErrorResponse(
+            ErrorCodes.AmbiguousType,
+            $"{role} name '{typeName}' matches {candidates.Count} types",
+            hint: "Pass one of the fully qualified names listed in candidates.",
+            context: new
+            {
+                typeName,
+                partialMatch = exact.Count == 0,
+                totalCandidates = candidates.Count,
+                candidates = candidates
+                    .Take(maxCandidates)
+                    .Select(type => new
+                    {
+                        fullyQualifiedName = QualifiedName(type),
+                        assembly = type.ContainingAssembly?.Name,
+                        location = GetSymbolLocation(type)
+                    })
+            }));
+    }
+
+    /// <summary>
+    /// Finds the source types whose name passes <paramref name="namePredicate"/> and that pass
+    /// <paramref name="filter"/>, one per qualified name and assembly, sorted by qualified name.
+    /// </summary>
+    /// <remarks>
+    /// A project that targets several frameworks declares each of its types once per target; the
+    /// assembly name is the same for each, so they count as one type.
+    /// </remarks>
+    private async Task<List<INamedTypeSymbol>> FindSourceTypesAsync(
+        Func<string, bool> namePredicate,
+        Func<INamedTypeSymbol, bool> filter,
+        CancellationToken cancellationToken)
+    {
+        var symbols = await SymbolFinder.FindSourceDeclarationsAsync(
+            _solution!, namePredicate, SymbolFilter.Type, cancellationToken);
+
+        return symbols
+            .OfType<INamedTypeSymbol>()
+            .Where(filter)
+            .GroupBy(type => (QualifiedName(type), type.ContainingAssembly?.Name))
+            .Select(group => group.First())
+            .OrderBy(type => QualifiedName(type), StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>
