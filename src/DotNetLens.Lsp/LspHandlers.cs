@@ -13,7 +13,9 @@ namespace DotNetLensLsp;
 /// <remarks>
 /// <para>
 /// <c>initialized</c> connects to the daemon, or starts it, and waits for its solution load off the
-/// queue; requests answer with empty results until then. When the daemon reports that another
+/// queue. A definition or references request that arrives meanwhile waits for the load, up to
+/// <see cref="LspServerOptions.LoadWait"/>, and then fails with "still loading", so an empty result
+/// always means that nothing was found. When the daemon reports that another
 /// client changed the workspace, the open documents are published again. When it reports that a
 /// reload dropped this server's buffers, their text is sent again and then published.
 /// </para>
@@ -33,6 +35,10 @@ internal sealed class LspHandlers
         typeof(LspHandlers).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     private static readonly TimeSpan PipeConnectTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultLoadWait = TimeSpan.FromSeconds(30);
+
+    // LSP 3.17 RequestFailed: the request was valid, and the message says why it failed.
+    private const int RequestFailedErrorCode = -32803;
 
     private readonly RequestQueue _queue = new();
     private readonly OpenDocuments _documents = new();
@@ -43,7 +49,11 @@ internal sealed class LspHandlers
     private readonly IDaemonEvents _events;
     private readonly string? _solutionPath;
     private readonly string? _pipeName;
+    private readonly TimeSpan _loadWait;
     private JsonRpc? _rpc;
+
+    // Completes when the current connection attempt and load end; replaced, on the queue, when a new one starts.
+    private TaskCompletionSource _loadDone = NewLoadDone();
     private string? _rootPath;
     private string? _solution;
     private SolutionState _state;
@@ -61,6 +71,7 @@ internal sealed class LspHandlers
     {
         _solutionPath = options.SolutionPath;
         _pipeName = options.PipeName;
+        _loadWait = options.LoadWait ?? DefaultLoadWait;
         _events = new DaemonEvents(this);
     }
 
@@ -102,6 +113,7 @@ internal sealed class LspHandlers
         _queue.Complete();
         daemon?.Dispose();
         _solutionLoaded.TrySetResult();
+        Volatile.Read(ref _loadDone).TrySetResult();
     }
 
     [JsonRpcMethod("initialize", UseSingleObjectParameterDeserialization = true)]
@@ -218,34 +230,72 @@ internal sealed class LspHandlers
     });
 
     [JsonRpcMethod("textDocument/definition", UseSingleObjectParameterDeserialization = true)]
-    public Task<LspLocation[]> Definition(JsonElement @params, CancellationToken cancellationToken) => _queue.EnqueueAsync(async () =>
+    public async Task<LspLocation[]> Definition(JsonElement @params, CancellationToken cancellationToken)
     {
-        if (_state != SolutionState.Loaded)
-            return Array.Empty<LspLocation>();
+        await WaitWhileLoadingAsync(cancellationToken);
+        return await _queue.EnqueueAsync(async () =>
+        {
+            if (_state != SolutionState.Loaded)
+                return Array.Empty<LspLocation>();
 
-        var (path, line, character) = PositionOf(@params);
-        var ranges = await CallDaemonAsync(daemon => daemon.FindDefinitionsAsync(path, line, character, cancellationToken));
-        return (ranges ?? []).Select(ToLocation).ToArray();
-    }, cancellationToken);
+            var (path, line, character) = PositionOf(@params);
+            var ranges = await CallDaemonAsync(daemon => daemon.FindDefinitionsAsync(path, line, character, cancellationToken));
+            return (ranges ?? []).Select(ToLocation).ToArray();
+        }, cancellationToken);
+    }
 
     [JsonRpcMethod("textDocument/references", UseSingleObjectParameterDeserialization = true)]
-    public Task<LspLocation[]> References(JsonElement @params, CancellationToken cancellationToken) => _queue.EnqueueAsync(async () =>
+    public async Task<LspLocation[]> References(JsonElement @params, CancellationToken cancellationToken)
     {
-        if (_state != SolutionState.Loaded)
-            return Array.Empty<LspLocation>();
+        await WaitWhileLoadingAsync(cancellationToken);
+        return await _queue.EnqueueAsync(async () =>
+        {
+            if (_state != SolutionState.Loaded)
+                return Array.Empty<LspLocation>();
 
-        var (path, line, character) = PositionOf(@params);
-        var includeDeclaration = @params.TryGetProperty("context", out var context)
-            && context.TryGetProperty("includeDeclaration", out var flag)
-            && flag.ValueKind == JsonValueKind.True;
-        var ranges = await CallDaemonAsync(daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration, cancellationToken));
-        return (ranges ?? []).Select(ToLocation).ToArray();
-    }, cancellationToken);
+            var (path, line, character) = PositionOf(@params);
+            var includeDeclaration = @params.TryGetProperty("context", out var context)
+                && context.TryGetProperty("includeDeclaration", out var flag)
+                && flag.ValueKind == JsonValueKind.True;
+            var ranges = await CallDaemonAsync(daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration, cancellationToken));
+            return (ranges ?? []).Select(ToLocation).ToArray();
+        }, cancellationToken);
+    }
 
-    // On the queue. The connection and the load run off the queue, so requests keep being
-    // answered (with empty results) meanwhile.
+    /// <summary>
+    /// Waits, up to <see cref="LspServerOptions.LoadWait"/>, while a connection attempt and solution load are in progress.
+    /// </summary>
+    /// <remarks>
+    /// Runs before the request enqueues its work: the step that ends a load runs on the queue, so
+    /// waiting on the queue would block it. The request then enqueues after that step.
+    /// </remarks>
+    /// <exception cref="LocalRpcException">The load is still running after the wait; the client sees RequestFailed.</exception>
+    private async Task WaitWhileLoadingAsync(CancellationToken ct)
+    {
+        if (_state != SolutionState.Loading)
+            return;
+
+        try
+        {
+            await Volatile.Read(ref _loadDone).Task.WaitAsync(_loadWait, ct);
+        }
+        catch (TimeoutException)
+        {
+            throw new LocalRpcException(
+                $"{ServerName} is still loading {_solution ?? "the solution"}. Try again when the load has finished.")
+            {
+                ErrorCode = RequestFailedErrorCode,
+            };
+        }
+    }
+
+    private static TaskCompletionSource NewLoadDone() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // On the queue. The connection and the load run off the queue, so the queue keeps taking
+    // document changes meanwhile; definition and references wait for the load in WaitWhileLoadingAsync.
     private void StartConnecting()
     {
+        Volatile.Write(ref _loadDone, NewLoadDone());
         _state = SolutionState.Loading;
         _ = Task.Run(ConnectInBackgroundAsync);
     }
@@ -302,6 +352,9 @@ internal sealed class LspHandlers
             if (!adopted)
                 daemon?.Dispose();
             _solutionLoaded.TrySetResult();
+
+            // After the post-load step has run on the queue, so waiting requests enqueue behind it.
+            Volatile.Read(ref _loadDone).TrySetResult();
         }
     }
 

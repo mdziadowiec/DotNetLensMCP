@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DotNetLensMcp.Tests.Lsp;
 using FluentAssertions;
 using Xunit;
 
@@ -295,5 +296,58 @@ public class McpServerTests
         var response = await _server.HandleRequestAsync(request);
 
         response.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AutoLoad_InProgress_InitializeAnswersAndToolCallsWaitForIt()
+    {
+        var host = new GatedLoadHost();
+        using var server = new McpServer(host);
+
+        server.StartAutoLoad(MixedSamplePaths.SolutionPath);
+
+        var initialize = await server.HandleRequestAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize"}""")
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        initialize.Should().NotBeNull("initialize must not wait for the auto-load");
+        var call = server.HandleRequestAsync(
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"roslyn_health_check","arguments":{}}}""");
+        await Task.Delay(200);
+        call.IsCompleted.Should().BeFalse("a tool call runs on the loaded solution, so it waits for the auto-load");
+        host.Calls.Should().Equal("roslyn_load_solution");
+
+        host.LoadGate.SetResult();
+
+        (await call.WaitAsync(TimeSpan.FromSeconds(5))).Should().NotBeNull();
+        host.Calls.Should().Equal("roslyn_load_solution", "roslyn_health_check");
+    }
+
+    // Holds the load until LoadGate completes; answers every other tool at once.
+    private sealed class GatedLoadHost : IToolHost
+    {
+        private readonly List<string> _calls = [];
+
+        public TaskCompletionSource LoadGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IReadOnlyList<string> Calls
+        {
+            get
+            {
+                lock (_calls)
+                    return [.. _calls];
+            }
+        }
+
+        public async Task<object> CallToolAsync(string name, ToolArguments arguments, CancellationToken ct = default)
+        {
+            lock (_calls)
+                _calls.Add(name);
+            if (name == "roslyn_load_solution")
+                await LoadGate.Task;
+            return new { success = true };
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

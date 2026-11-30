@@ -84,7 +84,7 @@ The publish folder also holds `DotNetLensDaemon.dll`, the [shared daemon](#share
 
 | Environment Variable | Description | Default |
 |---------------------|-------------|---------|
-| `DOTNET_SOLUTION_PATH` | Path to a `.sln` or `.slnx` file, or to a folder that holds one, to auto-load on startup. In a folder, the solution with the most projects wins | None (must call `load_solution`) |
+| `DOTNET_SOLUTION_PATH` | Path to a `.sln` or `.slnx` file, or to a folder that holds one, to auto-load on startup. In a folder, the solution with the most projects wins. The server answers `initialize` at once; tool calls wait until the auto-load has finished | None (must call `load_solution`) |
 | `DOTNETLENS_ABSOLUTE_PATHS` | Use absolute paths instead of relative | `false` (relative paths save tokens) |
 | `ROSLYN_LOG_LEVEL` | Logging verbosity: `Trace`, `Debug`, `Information`, `Warning`, `Error` | `Information` |
 | `ROSLYN_TIMEOUT_SECONDS` | Timeout for long-running Roslyn operations (compilation, reference search); returns a structured `TIMEOUT` error when exceeded | `30` |
@@ -126,6 +126,7 @@ The daemon runs the calls of all its clients one at a time, in arrival order, so
 
 - When a client disconnects, for example because its session closed, the daemon skips that client's calls that have not started. Its running call stops at its next cancellation check. Reference searches and the other operations that `ROSLYN_TIMEOUT_SECONDS` bounds make that check; other tools run to the end.
 - The LSP front-end passes the editor's `$/cancelRequest` for definition and references on to the daemon.
+- During a solution load, the LSP front-end's definition and references requests wait for the load for up to 30 seconds. If it is still running, they fail with `RequestFailed` and the message that the solution is still loading, so an empty result always means that nothing was found.
 - The MCP server does not act on `notifications/cancelled` yet: it reads the next message only after the current call returns.
 
 ### Log

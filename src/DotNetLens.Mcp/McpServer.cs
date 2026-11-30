@@ -14,6 +14,9 @@ public class McpServer : IDisposable
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly string _logLevel;
 
+    // The DOTNET_SOLUTION_PATH auto-load; tool calls wait for it, initialize and tools/list do not.
+    private Task _autoLoad = Task.CompletedTask;
+
     /// <summary>
     /// Creates a server that runs every tool call in this process.
     /// </summary>
@@ -44,7 +47,7 @@ public class McpServer : IDisposable
         // Auto-load solution from environment variable (a file, or a directory holding one)
         var configuredPath = Environment.GetEnvironmentVariable("DOTNET_SOLUTION_PATH");
         if (!string.IsNullOrEmpty(configuredPath))
-            await AutoLoadSolutionAsync(configuredPath);
+            StartAutoLoad(configuredPath);
 
         // Main event loop - read from stdin, write to stdout
         using var reader = Console.In;
@@ -83,6 +86,16 @@ public class McpServer : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Starts the auto-load of <paramref name="configuredPath"/> without waiting for it.
+    /// </summary>
+    /// <remarks>
+    /// A large solution takes minutes to load, longer than an MCP client waits for its
+    /// <c>initialize</c> answer, so the server answers requests meanwhile. Each tool call waits for
+    /// the load first, so it runs on the loaded solution, as before.
+    /// </remarks>
+    internal void StartAutoLoad(string configuredPath) => _autoLoad = Task.Run(() => AutoLoadSolutionAsync(configuredPath));
 
     /// <summary>
     /// Loads the solution that <c>DOTNET_SOLUTION_PATH</c> names, and logs a failure instead of throwing it.
@@ -193,6 +206,7 @@ public class McpServer : IDisposable
 
             var toolArguments = new ToolArguments(arguments);
 
+            await _autoLoad;
             var result = await _host.CallToolAsync(name, toolArguments);
 
             // Wrap result in MCP content format

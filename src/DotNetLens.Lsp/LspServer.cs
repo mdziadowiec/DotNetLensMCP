@@ -19,7 +19,12 @@ namespace DotNetLensLsp;
 /// The pipe of a daemon that is already running. When set, the server connects to it and never starts
 /// a daemon, and <paramref name="SolutionPath"/> is not used.
 /// </param>
-public sealed record LspServerOptions(string? LogPath = null, string? SolutionPath = null, string? PipeName = null);
+/// <param name="LoadWait">
+/// How long a definition or references request that arrives during a solution load waits for it
+/// before it fails with "still loading". <see langword="null"/> means 30 seconds.
+/// </param>
+public sealed record LspServerOptions(
+    string? LogPath = null, string? SolutionPath = null, string? PipeName = null, TimeSpan? LoadWait = null);
 
 /// <summary>
 /// An LSP server over a pair of byte streams (stdin/stdout in production, a duplex pipe in tests).

@@ -3,6 +3,7 @@ using DotNetLensDaemon;
 using DotNetLensLsp;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
+using StreamJsonRpc;
 using Xunit;
 
 namespace DotNetLensMcp.Tests.Lsp;
@@ -266,20 +267,42 @@ public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
         client.Server.SolutionLoaded.IsCompleted.Should().BeFalse("initialize must not wait for the solution load");
 
         await OpenAsync(client, BrokenText);
+        var usageLine = LineOf("Console.WriteLine(_value)");
         var early = await client.RequestAsync("textDocument/definition", new
         {
             textDocument = new { uri = _uri },
-            position = new { line = 0, character = 0 },
+            position = new { line = usageLine, character = _lines[usageLine].IndexOf("_value", StringComparison.Ordinal) },
         });
-        client.Server.SolutionLoaded.IsCompleted.Should().BeFalse("the load takes seconds; this request must not wait for it");
-        early.GetArrayLength().Should().Be(0);
-
-        await client.Server.SolutionLoaded.WaitAsync(TimeSpan.FromMinutes(2));
+        client.Server.SolutionLoaded.IsCompleted.Should().BeTrue("a request made during the load waits for it");
+        early.GetArrayLength().Should().Be(1, "after the load, the definition is found, not reported as missing");
 
         var published = await client.NextDiagnosticsAsync(_uri, Wait);
         published.GetProperty("diagnostics").EnumerateArray()
             .Select(d => d.GetProperty("code").GetString())
             .Should().Contain("BC30451");
+    }
+
+    [Fact]
+    public async Task Definition_LoadOutlastsTheWait_FailsWithStillLoading()
+    {
+        var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
+        await using var daemon = new LocalDaemonHost(MixedSamplePaths.SolutionPath, pipeName, TimeSpan.FromMinutes(5));
+        await daemon.StartAsync();
+        await using var client = LspTestClient.Start(new LspServerOptions(PipeName: pipeName, LoadWait: TimeSpan.Zero));
+        await client.InitializeAsync(ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!));
+        await OpenAsync(client, _diskText);
+
+        var request = () => client.RequestAsync("textDocument/definition", new
+        {
+            textDocument = new { uri = _uri },
+            position = new { line = 0, character = 0 },
+        });
+
+        client.Server.SolutionLoaded.IsCompleted.Should().BeFalse("the load takes seconds");
+        var failure = await request.Should().ThrowAsync<RemoteInvocationException>();
+        failure.Which.ErrorCode.Should().Be(-32803, "RequestFailed tells the client the answer is not 'nothing found'");
+        failure.Which.Message.Should().Contain("still loading");
+        await client.Server.SolutionLoaded.WaitAsync(TimeSpan.FromMinutes(2));
     }
 
     private async Task<LspTestClient> StartAsync()
