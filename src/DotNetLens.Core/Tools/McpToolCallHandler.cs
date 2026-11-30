@@ -151,7 +151,8 @@ internal sealed class McpToolCallHandler
                 arguments.OptionalBoolean("includeCallers", true),
                 arguments.OptionalBoolean("includeOutgoingCalls", false),
                 arguments.OptionalInt32("maxCallers") ?? 20,
-                arguments.OptionalInt32("maxOutgoingCalls") ?? 50),
+                arguments.OptionalInt32("maxOutgoingCalls") ?? 50,
+                arguments.OptionalInt32("overloadIndex")),
 
             "roslyn_get_file_overview" => await _roslynService.GetFileOverviewAsync(
                 arguments.RequiredString("filePath")),
@@ -264,7 +265,8 @@ internal sealed class McpToolCallHandler
                 arguments.RequiredString("typeName"),
                 arguments.RequiredString("methodName"),
                 arguments.OptionalInt32("depth") ?? 3,
-                arguments.OptionalString("direction") ?? "callees"),
+                arguments.OptionalString("direction") ?? "callees",
+                arguments.OptionalInt32("overloadIndex")),
 
             "roslyn_find_async_violations" => await _roslynService.FindAsyncViolationsAsync(
                 arguments.OptionalString("projectFilter"),

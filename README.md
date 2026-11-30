@@ -417,7 +417,7 @@ With `DOTNET_LENS_IN_PROCESS=1`, `DotNetLensMcp` runs the tools on its own Rosly
 | `src/DotNetLens.Mcp/ToolCatalog.cs` | MCP tool definitions and input schemas |
 | `src/DotNetLens.Mcp/IToolHost.cs`, `InProcessToolHost.cs`, `DaemonToolHost.cs` | Where MCP tool calls run: on the shared daemon (default; reconnects when the daemon stops), or in the MCP server process (`DOTNET_LENS_IN_PROCESS=1`) |
 | `tools/lsp-probe/Invoke-LspProbe.ps1` | Runs a headless Claude Code session with the LSP server as a dev plugin and keeps the wire log, the transcripts and the daemon log; stops the daemon it started at the end |
-| `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`, and `AMBIGUOUS_TYPE`, which lists the candidates when a type name matches several types) |
+| `src/DotNetLens.Core/ErrorCodes.cs` | Structured error code constants (includes `VB_NOT_SUPPORTED`; `AMBIGUOUS_TYPE`, which lists the candidates when a type name matches several types; and `AMBIGUOUS_METHOD`, which lists a method's overloads when a tool that takes a method name gets no `overloadIndex`) |
 
 ### Adding New Tools
 
@@ -466,7 +466,7 @@ dotnet test
 dotnet test --filter "FullyQualifiedName~VbNetTests"
 ```
 
-The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations.
+The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations. `OverloadAndConversionTests` uses its overloads (`CsSample/TextJoiner.cs`) and VB.NET structure (`VbNetSample/Measurement.vb`).
 
 ## Credits
 

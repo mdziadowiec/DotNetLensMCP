@@ -449,7 +449,7 @@ USAGE: get_method_signature(""MyClass"", ""ProcessData"") or with overload selec
                     {
                         typeName = new { type = "string", description = "Containing type name" },
                         methodName = new { type = "string", description = "Method name" },
-                        overloadIndex = new { type = "integer", description = "Which overload (0-based, default: 0)" }
+                        overloadIndex = new { type = "integer", description = "Which overload (0-based). Required when the method has overloads, counting inherited ones; without it the tool lists them" }
                     },
                     required = new[] { "typeName", "methodName" }
                 }
@@ -582,7 +582,8 @@ USAGE: analyze_method(""MyService"", ""ProcessData"") or analyze_method(""MyClas
                         includeCallers = new { type = "boolean", description = "Include caller analysis (default: true)" },
                         includeOutgoingCalls = new { type = "boolean", description = "Include methods/properties this method calls (default: false)" },
                         maxCallers = new { type = "integer", description = "Max callers to return (default: 20)" },
-                        maxOutgoingCalls = new { type = "integer", description = "Max outgoing calls to return (default: 50)" }
+                        maxOutgoingCalls = new { type = "integer", description = "Max outgoing calls to return (default: 50)" },
+                        overloadIndex = new { type = "integer", description = "Which overload (0-based). Required when the method has overloads; without it the tool lists them" }
                     },
                     required = new[] { "typeName", "methodName" }
                 }
@@ -726,7 +727,7 @@ OUTPUT: Full method source including signature, body, location (file + line numb
                     {
                         typeName = new { type = "string", description = "The containing type name (e.g., 'MyService', 'MyController')" },
                         methodName = new { type = "string", description = "The method name (e.g., 'ProcessData')" },
-                        overloadIndex = new { type = "integer", description = "Which overload to get (0-based, default: 0)" }
+                        overloadIndex = new { type = "integer", description = "Which overload (0-based). Required when the method has overloads; without it the tool lists them" }
                     },
                     required = new[] { "typeName", "methodName" }
                 }
@@ -754,7 +755,7 @@ BENEFIT: One call instead of multiple - reduces round trips when tracing code fl
                                 {
                                     typeName = new { type = "string", description = "Containing type name" },
                                     methodName = new { type = "string", description = "Method name" },
-                                    overloadIndex = new { type = "integer", description = "Which overload (0-based, optional)" }
+                                    overloadIndex = new { type = "integer", description = "Which overload (0-based). Required when the method has overloads; without it the tool lists them" }
                                 },
                                 required = new[] { "typeName", "methodName" }
                             }
@@ -1301,7 +1302,8 @@ Cycle detection prevents infinite recursion; cycle nodes are listed separately."
                         typeName = new { type = "string", description = "Containing type name" },
                         methodName = new { type = "string", description = "Method name" },
                         depth = new { type = "integer", description = "Maximum traversal depth 1-10 (default: 3)" },
-                        direction = new { type = "string", description = "'callees' (default), 'callers', or 'both'" }
+                        direction = new { type = "string", description = "'callees' (default), 'callers', or 'both'" },
+                        overloadIndex = new { type = "integer", description = "Which overload (0-based). Required when the method has overloads; without it the tool lists them" }
                     },
                     required = new[] { "typeName", "methodName" }
                 }

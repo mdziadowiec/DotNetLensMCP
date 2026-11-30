@@ -23,28 +23,9 @@ public partial class RoslynService
             .Where(m => m.MethodKind == MethodKind.Ordinary)
             .ToList();
 
-        if (methods.Count == 0)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.SymbolNotFound,
-                $"Method '{methodName}' not found in type '{typeName}'",
-                hint: "Use get_type_members to see available methods",
-                context: new { typeName, methodName }
-            );
-        }
-
-        // Select specific overload or default to first
-        var index = overloadIndex ?? 0;
-        if (index < 0 || index >= methods.Count)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.InvalidParameter,
-                $"Invalid overloadIndex {index}. Available: 0 to {methods.Count - 1}",
-                context: new { overloadIndex, availableOverloads = methods.Count }
-            );
-        }
-
-        var method = methods[index];
+        var (method, methodError) = SelectOverload(methods, type, methodName, overloadIndex);
+        if (method == null)
+            return methodError!;
         var location = method.Locations.FirstOrDefault(l => l.IsInSource);
 
         if (location == null)
@@ -96,7 +77,7 @@ public partial class RoslynService
                 typeName = type.ToDisplayString(),
                 methodName = method.Name,
                 signature = method.ToDisplayString(),
-                overloadIndex = index,
+                overloadIndex = methods.IndexOf(method),
                 totalOverloads = methods.Count,
                 location = new
                 {

@@ -224,6 +224,19 @@ public class AnalysisTests : RoslynServiceTestBase
     }
 
     [Fact]
+    public async Task CheckTypeCompatibility_TypesFromDifferentProjects_UsesAProjectThatSeesBoth()
+    {
+        // DaemonSession (DotNetLens.Daemon) implements IDaemonService (DotNetLens.Contracts). Each name
+        // resolves in a different project's compilation; compared across them, the types are unrelated.
+        var result = await Service.CheckTypeCompatibilityAsync("DotNetLensDaemon.DaemonSession", "DotNetLensMcp.IDaemonService");
+
+        var data = GetData(result);
+        data["compatible"]!.Value<bool>().Should().BeTrue();
+        data["conversionKind"]!.Value<string>().Should().Be("ImplicitReference");
+        data["classifiedInProject"]!.Value<string>().Should().Be("DotNetLensDaemon");
+    }
+
+    [Fact]
     public async Task GetInstantiationOptions_ReturnsConstructorInfo()
     {
         // Act

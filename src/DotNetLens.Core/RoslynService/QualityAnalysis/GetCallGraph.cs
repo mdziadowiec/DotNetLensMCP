@@ -9,7 +9,8 @@ public partial class RoslynService
         string typeName,
         string methodName,
         int depth = 3,
-        string direction = "callees")
+        string direction = "callees",
+        int? overloadIndex = null)
     {
         EnsureSolutionLoaded();
 
@@ -23,9 +24,10 @@ public partial class RoslynService
         if (type == null)
             return typeError!;
 
-        var rootMethod = type.GetMembers(methodName).OfType<IMethodSymbol>().FirstOrDefault();
+        var overloads = type.GetMembers(methodName).OfType<IMethodSymbol>().ToList();
+        var (rootMethod, methodError) = SelectOverload(overloads, type, methodName, overloadIndex);
         if (rootMethod == null)
-            return CreateErrorResponse(ErrorCodes.SymbolNotFound, $"Method '{methodName}' not found on '{type.Name}'");
+            return methodError!;
 
         var nodes = new Dictionary<string, object>(StringComparer.Ordinal);
         var edges = new List<object>();

@@ -345,6 +345,64 @@ public partial class RoslynService : IDisposable
     }
 
     /// <summary>
+    /// Picks the method a tool works on from the overloads with the name it was given.
+    /// </summary>
+    /// <param name="overloads">The methods with that name, in the order <c>overloadIndex</c> counts them.</param>
+    /// <param name="type">The type the methods were looked up on, for error messages.</param>
+    /// <param name="methodName">The method name the tool was given.</param>
+    /// <param name="overloadIndex">The zero-based overload the caller asked for, or <see langword="null"/>.</param>
+    /// <returns>
+    /// The method, or an error response: <c>SYMBOL_NOT_FOUND</c> when there is no such method,
+    /// <c>INVALID_PARAMETER</c> when <paramref name="overloadIndex"/> is out of range, and
+    /// <c>AMBIGUOUS_METHOD</c> when there are several overloads and no index. The last two list the overloads.
+    /// </returns>
+    private (IMethodSymbol? Method, object? Error) SelectOverload(
+        IReadOnlyList<IMethodSymbol> overloads,
+        INamedTypeSymbol type,
+        string methodName,
+        int? overloadIndex)
+    {
+        var typeName = QualifiedName(type);
+
+        if (overloads.Count == 0)
+        {
+            return (null, CreateErrorResponse(
+                ErrorCodes.SymbolNotFound,
+                $"Method '{methodName}' not found on type '{typeName}'",
+                hint: $"Use get_type_members for {typeName} with memberKind='Method' to see its methods.",
+                context: new { typeName, methodName }));
+        }
+
+        if (overloadIndex is int index)
+        {
+            if (index >= 0 && index < overloads.Count)
+                return (overloads[index], null);
+
+            return (null, CreateErrorResponse(
+                ErrorCodes.InvalidParameter,
+                $"overloadIndex {index} is out of range: '{methodName}' has {overloads.Count} overload(s), numbered from 0",
+                context: new { typeName, methodName, overloadIndex, overloads = DescribeOverloads(overloads) }));
+        }
+
+        if (overloads.Count == 1)
+            return (overloads[0], null);
+
+        return (null, CreateErrorResponse(
+            ErrorCodes.AmbiguousMethod,
+            $"Method '{methodName}' on type '{typeName}' has {overloads.Count} overloads",
+            hint: "Pass overloadIndex to pick one of the overloads listed.",
+            context: new { typeName, methodName, overloads = DescribeOverloads(overloads) }));
+    }
+
+    private IEnumerable<object> DescribeOverloads(IReadOnlyList<IMethodSymbol> overloads) =>
+        overloads.Select((method, index) => new
+        {
+            overloadIndex = index,
+            signature = QualifiedName(method),
+            location = GetSymbolLocation(method)
+        });
+
+    /// <summary>
     /// Checks if a type has a specific attribute (by simple name).
     /// </summary>
     private static bool HasAttribute(ISymbol symbol, string attributeName)

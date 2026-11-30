@@ -15,7 +15,8 @@ public partial class RoslynService
         bool includeCallers = true,
         bool includeOutgoingCalls = false,
         int maxCallers = 20,
-        int maxOutgoingCalls = 50)
+        int maxOutgoingCalls = 50,
+        int? overloadIndex = null)
     {
         EnsureSolutionLoaded();
 
@@ -31,14 +32,10 @@ public partial class RoslynService
         if (type == null)
             return typeError!;
 
-        var method = type.GetMembers(methodName).OfType<IMethodSymbol>().FirstOrDefault();
+        var overloads = type.GetMembers(methodName).OfType<IMethodSymbol>().ToList();
+        var (method, methodError) = SelectOverload(overloads, type, methodName, overloadIndex);
         if (method == null)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.SymbolNotFound,
-                $"Method '{methodName}' not found on type '{type.Name}'"
-            );
-        }
+            return methodError!;
 
         // Get signature details
         var signature = new
@@ -173,7 +170,8 @@ public partial class RoslynService
                 totalOutgoingCalls,
                 outgoingCallsShown = outgoingCalls?.Count ?? 0,
                 location = GetSymbolLocation(method),
-                overloadCount = type.GetMembers(methodName).OfType<IMethodSymbol>().Count()
+                overloadCount = overloads.Count,
+                overloadIndex = overloads.IndexOf(method)
             },
             suggestedNextTools: new[]
             {

@@ -36,29 +36,25 @@ public partial class RoslynService
         if (type == null)
             return typeError!;
 
-        // Find all methods with this name (including inherited)
+        // The type's own methods with this name, then inherited ones that no method found so far overrides.
         var methods = new List<IMethodSymbol>();
-        var currentType = type;
-        while (currentType != null)
+        var overridden = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        for (var currentType = type; currentType != null; currentType = currentType.BaseType)
         {
-            methods.AddRange(currentType.GetMembers(methodName).OfType<IMethodSymbol>());
-            currentType = currentType.BaseType;
+            foreach (var candidate in currentType.GetMembers(methodName).OfType<IMethodSymbol>())
+            {
+                if (overridden.Contains(candidate.OriginalDefinition))
+                    continue;
+
+                methods.Add(candidate);
+                for (var baseMethod = candidate.OverriddenMethod; baseMethod != null; baseMethod = baseMethod.OverriddenMethod)
+                    overridden.Add(baseMethod.OriginalDefinition);
+            }
         }
 
-        if (methods.Count == 0)
-        {
-            return CreateErrorResponse(
-                ErrorCodes.SymbolNotFound,
-                $"Method '{methodName}' not found on type '{type.Name}'",
-                hint: $"Use get_type_members for {type.Name} with memberKind='Method' to see available methods",
-                context: new { typeName = type.ToDisplayString(), methodName }
-            );
-        }
-
-        // Select the specific overload or first one
-        var method = overloadIndex.HasValue && overloadIndex.Value < methods.Count
-            ? methods[overloadIndex.Value]
-            : methods[0];
+        var (method, methodError) = SelectOverload(methods, type, methodName, overloadIndex);
+        if (method == null)
+            return methodError!;
 
         var parameters = method.Parameters.Select(p => new
         {
@@ -95,7 +91,7 @@ public partial class RoslynService
                 parameters,
                 typeParameters,
                 overloadCount = methods.Count,
-                selectedOverload = overloadIndex ?? 0,
+                selectedOverload = methods.IndexOf(method),
                 documentation = method.GetDocumentationCommentXml(),
                 location = GetSymbolLocation(method)
             },
