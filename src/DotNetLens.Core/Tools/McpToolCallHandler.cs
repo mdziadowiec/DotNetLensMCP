@@ -72,7 +72,7 @@ internal sealed class McpToolCallHandler
             "roslyn_apply_code_fix" => await ApplyCodeFixAsync(arguments),
 
             "roslyn_get_project_structure" => await _roslynService.GetProjectStructureAsync(
-                arguments.OptionalBoolean("includeReferences", true),
+                arguments.OptionalBoolean("includeReferences", false),
                 arguments.OptionalBoolean("includeDocuments", false),
                 arguments.OptionalString("projectNamePattern"),
                 arguments.OptionalInt32("maxProjects"),

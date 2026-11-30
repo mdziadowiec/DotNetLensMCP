@@ -282,7 +282,7 @@ sync_documents()
 | Tool | Description | ![C#][cs] | ![VB.NET][vb] |
 |------|-------------|:---------:|:-------------:|
 | `rename_symbol` | Safe rename across solution | ✅ | ✅ |
-| `change_signature` | Add/remove/reorder parameters | ✅ | ❌ |
+| `change_signature` | Preview adding, removing or reordering parameters, with the call sites to update (does not edit files) | ✅ | ❌ |
 | `extract_method` | Extract with data flow analysis | ✅ | ❌ |
 | `extract_interface` | Generate interface from class | ✅ | ❌ |
 | `organize_usings` | Sort and remove unused | ✅ | ❌ |

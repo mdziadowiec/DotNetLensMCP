@@ -83,8 +83,8 @@ public class SourceGeneratorTests : RoslynServiceTestBase
         AssertSuccess(result);
         var data = GetData(result);
 
-        data["sourceCode"]?.Value<string>().Should().NotBeNullOrEmpty();
-        data["lineCount"]?.Value<int>().Should().BeGreaterThan(0);
+        data["sourceCode"]!.Value<string>().Should().NotBeNullOrEmpty();
+        data["lineCount"]!.Value<int>().Should().BeGreaterThan(0);
     }
 
     [Fact]

@@ -33,7 +33,7 @@ public class VbNetTests : IAsyncLifetime
         _service = new RoslynService();
         var result = await _service.LoadSolutionAsync(Path.Combine(_vbSampleDir, "VbNetSample.sln"));
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeTrue(
+        json["success"]!.Value<bool>().Should().BeTrue(
             $"VbNetSample.sln should load successfully. Error: {json["error"]}");
     }
 
@@ -42,16 +42,18 @@ public class VbNetTests : IAsyncLifetime
     private void AssertSuccess(object response)
     {
         var json = JObject.FromObject(response);
-        json["success"]?.Value<bool>().Should().BeTrue(
+        json["success"]!.Value<bool>().Should().BeTrue(
             $"Expected success but got: {json["error"]}");
     }
 
     private void AssertError(object response, string? errorCodeContains = null)
     {
         var json = JObject.FromObject(response);
-        json["success"]?.Value<bool>().Should().BeFalse("Expected an error response");
+        json["success"]!.Value<bool>().Should().BeFalse("Expected an error response");
         if (errorCodeContains != null)
-            json["error"]?["code"]?.Value<string>().Should().Contain(errorCodeContains);
+            // Newtonsoft keeps RoslynError's PascalCase property names ("Code").
+            ((JObject)json["error"]!).GetValue("code", StringComparison.OrdinalIgnoreCase)!.Value<string>()
+                .Should().Contain(errorCodeContains);
     }
 
     private JToken GetData(object response)
@@ -78,7 +80,7 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.FindReferencesAsync(_testServiceVbPath, line, col);
         AssertSuccess(result);
         var data = GetData(result);
-        data["symbolName"]?.Value<string>().Should().Be("TestService");
+        data["symbolName"]!.Value<string>().Should().Be("TestService");
     }
 
     [Fact]
@@ -88,7 +90,7 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.GoToDefinitionAsync(_testServiceVbPath, line, col);
         AssertSuccess(result);
         var data = GetData(result);
-        data["filePath"]?.Value<string>().Should().NotBeNullOrEmpty();
+        data["definition"]!["filePath"]!.Value<string>().Should().EndWith("TestService.vb");
     }
 
     [Fact]
@@ -119,7 +121,7 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.GetMethodOverloadsAsync(_testServiceVbPath, line, col);
         AssertSuccess(result);
         var data = GetData(result);
-        data["methodName"]?.Value<string>().Should().Be("DoWork");
+        data["methodName"]!.Value<string>().Should().Be("DoWork");
     }
 
     [Fact]
@@ -158,7 +160,7 @@ public class VbNetTests : IAsyncLifetime
         var data = GetData(result);
         var results = data["results"] as JArray;
         results.Should().NotBeNull();
-        results!.Any(r => r["name"]?.Value<string>() == "TestService").Should().BeTrue();
+        results!.Any(r => r["name"]!.Value<string>() == "TestService").Should().BeTrue();
     }
 
     [Fact]
@@ -197,7 +199,7 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.GetContainingMemberAsync(_testServiceVbPath, line, col);
         AssertSuccess(result);
         var data = GetData(result);
-        data["memberName"]?.Value<string>().Should().NotBeNullOrEmpty();
+        data["memberName"]!.Value<string>().Should().NotBeNullOrEmpty();
     }
 
     [Fact]
@@ -216,8 +218,8 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.GetMethodSourceAsync("TestService", "DoWork");
         AssertSuccess(result);
         var data = GetData(result);
-        data["methodName"]?.Value<string>().Should().Be("DoWork");
-        data["fullSource"]?.Value<string>().Should().Contain("DoWork");
+        data["methodName"]!.Value<string>().Should().Be("DoWork");
+        data["fullSource"]!.Value<string>().Should().Contain("DoWork");
 
         var location = data["location"];
         location!["startLine"]!.Value<int>().Should().Be(12, "DoWork starts on line 13 (0-indexed: 12)");
@@ -232,8 +234,8 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.GetMethodSourceAsync("TestService", "GetValue");
         AssertSuccess(result);
         var data = GetData(result);
-        data["methodName"]?.Value<string>().Should().Be("GetValue");
-        data["bodySource"]?.Value<string>().Should().NotBeNullOrEmpty();
+        data["methodName"]!.Value<string>().Should().Be("GetValue");
+        data["bodySource"]!.Value<string>().Should().NotBeNullOrEmpty();
 
         var location = data["location"];
         location!["startLine"]!.Value<int>().Should().Be(16, "GetValue starts on line 17 (0-indexed: 16)");
@@ -264,7 +266,7 @@ public class VbNetTests : IAsyncLifetime
         var service = new RoslynService();
         var loadResult = await service.LoadSolutionAsync(csSlnPath);
         var loadJson = JObject.FromObject(loadResult);
-        loadJson["success"]?.Value<bool>().Should().BeTrue(
+        loadJson["success"]!.Value<bool>().Should().BeTrue(
             $"CsSample.sln should load. Error: {loadJson["error"]}");
 
         var structureResult = await service.GetProjectStructureAsync(
@@ -285,7 +287,7 @@ public class VbNetTests : IAsyncLifetime
         var service = new RoslynService();
         var loadResult = await service.LoadSolutionAsync(mixedSlnPath);
         var loadJson = JObject.FromObject(loadResult);
-        loadJson["success"]?.Value<bool>().Should().BeTrue(
+        loadJson["success"]!.Value<bool>().Should().BeTrue(
             $"MixedSample.sln should load. Error: {loadJson["error"]}");
 
         var structureResult = await service.GetProjectStructureAsync(
@@ -315,7 +317,7 @@ public class VbNetTests : IAsyncLifetime
 
         AssertSuccess(result);
         var data = GetData(result);
-        data["memberName"]?.Value<string>().Should().Be("Greet");
+        data["memberName"]!.Value<string>().Should().Be("Greet");
     }
 
     [Fact]
@@ -356,7 +358,7 @@ public class VbNetTests : IAsyncLifetime
         var result = await _service.FindCircularDependenciesAsync("namespace");
         AssertSuccess(result);
         var data = GetData(result);
-        data["level"]?.Value<string>().Should().Be("namespace");
+        data["level"]!.Value<string>().Should().Be("namespace");
     }
 
     [Fact]
@@ -367,7 +369,7 @@ public class VbNetTests : IAsyncLifetime
         var data = GetData(result);
         var types = data["typeDeclarations"] as JArray;
         types.Should().NotBeNull();
-        types!.Any(t => t["name"]?.Value<string>() == "TestService").Should().BeTrue(
+        types!.Any(t => t["name"]!.Value<string>() == "TestService").Should().BeTrue(
             "TestService class should appear in the type declarations");
     }
 
@@ -395,7 +397,7 @@ public class VbNetTests : IAsyncLifetime
             language: "vbnet");
         AssertSuccess(result);
         var data = GetData(result);
-        data["compiles"]?.Value<bool>().Should().BeTrue("valid VB snippet should compile");
+        data["compiles"]!.Value<bool>().Should().BeTrue("valid VB snippet should compile");
         (data["errors"] as JArray)!.Count.Should().Be(0);
     }
 
@@ -408,7 +410,7 @@ public class VbNetTests : IAsyncLifetime
             language: "vbnet");
         AssertSuccess(result);
         var data = GetData(result);
-        data["compiles"]?.Value<bool>().Should().BeFalse("undefined type should not compile");
+        data["compiles"]!.Value<bool>().Should().BeFalse("undefined type should not compile");
         (data["errors"] as JArray)!.Count.Should().BeGreaterThan(0);
     }
 

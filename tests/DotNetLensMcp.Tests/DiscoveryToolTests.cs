@@ -21,7 +21,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         var data = GetData(result);
         var usages = data["usages"] as JArray;
         usages.Should().NotBeNull();
-        usages!.Any(u => u["symbolName"]?.Value<string>()?.Contains("RequestId") == true).Should().BeTrue();
+        usages!.Any(u => u["symbolName"]!.Value<string>()!.Contains("RequestId") == true).Should().BeTrue();
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         var result = await Service.FindCircularDependenciesAsync("project");
         AssertSuccess(result);
         var data = GetData(result);
-        data["level"]?.Value<string>().Should().Be("project");
+        data["level"]!.Value<string>().Should().Be("project");
         data["graph"].Should().NotBeNull();
     }
 
@@ -109,7 +109,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         var result = await Service.FindCircularDependenciesAsync("namespace");
         AssertSuccess(result);
         var data = GetData(result);
-        data["level"]?.Value<string>().Should().Be("namespace");
+        data["level"]!.Value<string>().Should().Be("namespace");
         data["namespaceCount"].Should().NotBeNull();
     }
 
@@ -119,7 +119,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         var result = await Service.FindCircularDependenciesAsync("project");
         AssertSuccess(result);
         var data = GetData(result);
-        data["hasCycles"]?.Value<bool>().Should().BeFalse();
+        data["hasCycles"]!.Value<bool>().Should().BeFalse();
     }
 
     #endregion
@@ -140,7 +140,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         mainProject.Should().NotBeNull();
         var packages = mainProject!["packages"] as JArray;
         packages.Should().NotBeNull();
-        packages!.Any(p => p["packageName"]?.Value<string>() == "Microsoft.Build.Locator").Should().BeTrue();
+        packages!.Any(p => p["packageName"]!.Value<string>() == "Microsoft.Build.Locator").Should().BeTrue();
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         var data = GetData(result);
         var projects = data["projects"] as JArray;
         projects!.Count.Should().Be(1);
-        projects![0]["projectName"]?.Value<string>().Should().Be("DotNetLens.Core");
+        projects![0]["projectName"]!.Value<string>().Should().Be("DotNetLens.Core");
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
         var data = GetData(result);
         var packages = (data["projects"] as JArray)?[0]?["packages"] as JArray;
         packages.Should().NotBeNull();
-        packages!.All(p => p["version"]?.Value<string>() != null).Should().BeTrue();
+        packages!.All(p => p["version"]!.Value<string>() != null).Should().BeTrue();
     }
 
     #endregion
@@ -194,7 +194,7 @@ public class DiscoveryToolTests : RoslynServiceTestBase
     {
         var result = await Service.GetGeneratedCodeAsync("DotNetLens.Core", "NonExistentFile.g.cs");
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeFalse();
+        json["success"]!.Value<bool>().Should().BeFalse();
     }
 
     #endregion

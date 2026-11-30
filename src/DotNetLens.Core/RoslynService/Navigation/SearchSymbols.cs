@@ -62,7 +62,7 @@ public partial class RoslynService
                 allResults.Add(new
                 {
                     name = symbol.Name,
-                    fullyQualifiedName = symbol.ToDisplayString(),
+                    fullyQualifiedName = QualifiedName(symbol),
                     kind = symbol.Kind.ToString(),
                     containingType = symbol.ContainingType?.ToDisplayString(),
                     containingNamespace = symbol.ContainingNamespace?.ToDisplayString(),

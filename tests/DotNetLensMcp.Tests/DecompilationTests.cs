@@ -37,8 +37,8 @@ public class DecompilationTests : RoslynServiceTestBase
         var result = await Service.InspectExternalAssemblyAsync(KnownAssembly);
 
         var data = GetData(result);
-        data["mode"]?.Value<string>().Should().Be("summary");
-        data["name"]?.Value<string>().Should().Be(KnownAssembly);
+        data["mode"]!.Value<string>().Should().Be("summary");
+        data["name"]!.Value<string>().Should().Be(KnownAssembly);
         data["version"].Should().NotBeNull();
     }
 
@@ -165,7 +165,7 @@ public class DecompilationTests : RoslynServiceTestBase
         var result = await Service.PeekIlAsync(KnownMethod);
 
         var data = GetData(result);
-        data["assemblyName"]?.Value<string>().Should().Be(KnownAssembly);
+        data["assemblyName"]!.Value<string>().Should().Be(KnownAssembly);
         data["assemblyVersion"].Should().NotBeNull();
         data["methodFullName"].Should().NotBeNull();
     }

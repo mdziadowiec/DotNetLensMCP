@@ -16,45 +16,29 @@ public class CodeActionTests : RoslynServiceTestBase
     {
         // Position on a method - should have refactoring options
         var searchResult = await Service.SearchSymbolsAsync("LoadSolutionAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GetCodeActionsAtPositionAsync(file, line, col);
+        AssertSuccess(result);
 
-            var result = await Service.GetCodeActionsAtPositionAsync(file, line, col);
-            AssertSuccess(result);
-
-            var data = GetData(result);
-            var actions = data["actions"] as JArray;
-            actions.Should().NotBeNull();
-        }
+        var data = GetData(result);
+        var actions = data["actions"] as JArray;
+        actions.Should().NotBeNull();
     }
 
     [Fact]
     public async Task GetCodeActionsAtPosition_WithSelection_ReturnsExtractMethod()
     {
         var searchResult = await Service.SearchSymbolsAsync("EnsureSolutionLoaded", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GetCodeActionsAtPositionAsync(
+            file, line, col,
+            endLine: line + 2,
+            endColumn: 0,
+            includeRefactorings: true);
 
-            var result = await Service.GetCodeActionsAtPositionAsync(
-                file, line, col,
-                endLine: line + 2,
-                endColumn: 0,
-                includeRefactorings: true);
-
-            AssertSuccess(result);
-        }
+        AssertSuccess(result);
     }
 
     [Fact]
@@ -130,20 +114,12 @@ public class CodeActionTests : RoslynServiceTestBase
     public async Task EncapsulateField_OnField_CreatesProperty()
     {
         var searchResult = await Service.SearchSymbolsAsync("_workspace", kind: "Field", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.EncapsulateFieldAsync(file, line, col, preview: true);
 
-            var result = await Service.EncapsulateFieldAsync(file, line, col, preview: true);
-
-            var json = JObject.FromObject(result);
-            // Just verify no crash
-        }
+        var json = JObject.FromObject(result);
+        // Just verify no crash
     }
 
     [Fact]
@@ -197,7 +173,7 @@ public class CodeActionTests : RoslynServiceTestBase
 
         AssertSuccess(result);
         var data = GetData(result);
-        data["diagnosticId"]?.Value<string>().Should().Be(diagId);
+        data["diagnosticId"]!.Value<string>().Should().Be(diagId);
         data["message"].Should().NotBeNull();
         data["severity"].Should().NotBeNull();
         data["location"].Should().NotBeNull();
@@ -214,6 +190,6 @@ public class CodeActionTests : RoslynServiceTestBase
             column: 0);
 
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeFalse();
+        json["success"]!.Value<bool>().Should().BeFalse();
     }
 }

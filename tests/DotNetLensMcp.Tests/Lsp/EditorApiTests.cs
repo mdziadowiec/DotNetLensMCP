@@ -15,7 +15,7 @@ public class EditorApiTests : IAsyncLifetime
     {
         _service = new RoslynService();
         var result = JObject.FromObject(await _service.LoadSolutionAsync(MixedSamplePaths.SolutionPath));
-        result["success"]?.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
+        result["success"]!.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
 
         _diskText = await File.ReadAllTextAsync(MixedSamplePaths.TestServiceVb);
         _lines = _diskText.ReplaceLineEndings("\n").Split('\n');

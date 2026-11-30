@@ -75,10 +75,20 @@ public partial class RoslynService
             allDiagnostics = allDiagnostics.Where(d => d.Severity != DiagnosticSeverity.Hidden).ToList();
         }
 
-        // Limit results
-        allDiagnostics = allDiagnostics.Take(_maxDiagnostics).ToList();
+        // Count before the limit, and sort so the limit keeps the most severe diagnostics and the
+        // same ones on every call: compilations do not report diagnostics in a fixed order.
+        var totalCount = allDiagnostics.Count;
+        var errorCount = allDiagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
+        var warningCount = allDiagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+        var returned = allDiagnostics
+            .OrderByDescending(d => d.Severity)
+            .ThenBy(d => d.Location.SourceTree?.FilePath ?? "", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.Location.SourceSpan.Start)
+            .ThenBy(d => d.Id, StringComparer.Ordinal)
+            .ThenBy(d => d.GetMessage(), StringComparer.Ordinal)
+            .Take(_maxDiagnostics);
 
-        var diagnosticList = allDiagnostics.Select(d =>
+        var diagnosticList = returned.Select(d =>
         {
             var lineSpan = d.Location.GetLineSpan();
             return new
@@ -93,9 +103,6 @@ public partial class RoslynService
                 endColumn = lineSpan.EndLinePosition.Character
             };
         }).ToList();
-
-        var errorCount = diagnosticList.Count(d => d.severity == "Error");
-        var warningCount = diagnosticList.Count(d => d.severity == "Warning");
 
         return CreateSuccessResponse(
             data: new
@@ -114,7 +121,7 @@ public partial class RoslynService
                 {
                     "No diagnostics found - solution is healthy"
                 },
-            totalCount: diagnosticList.Count,
+            totalCount: totalCount,
             returnedCount: diagnosticList.Count
         );
     }

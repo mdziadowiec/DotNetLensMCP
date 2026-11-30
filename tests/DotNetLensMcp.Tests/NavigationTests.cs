@@ -19,7 +19,7 @@ public class NavigationTests : RoslynServiceTestBase
 
         AssertSuccess(result);
         var data = GetData(result);
-        data["kind"]?.Value<string>().Should().NotBeNullOrEmpty();
+        data["kind"]!.Value<string>().Should().NotBeNullOrEmpty();
     }
 
     [Fact]
@@ -33,7 +33,7 @@ public class NavigationTests : RoslynServiceTestBase
         if (json["success"]?.Value<bool>() == true)
         {
             var data = json["data"];
-            data?["kind"]?.Value<string>().Should().BeNullOrEmpty();
+            data!["kind"]!.Value<string>().Should().BeNullOrEmpty();
         }
     }
 
@@ -44,20 +44,13 @@ public class NavigationTests : RoslynServiceTestBase
         var searchResult = await Service.SearchSymbolsAsync("CreateSuccessResponse", kind: null, maxResults: 10);
         AssertSuccess(searchResult);
 
-        var symbols = GetData(searchResult)["symbols"] as JArray;
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>();
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var (file, line, col) = FirstLocation(searchResult);
 
-            // Now go to definition
-            var result = await Service.GoToDefinitionAsync(file!, line, col);
-            AssertSuccess(result);
-            var data = GetData(result);
-            data["filePath"]?.Value<string>().Should().NotBeNullOrEmpty();
-        }
+        // Now go to definition
+        var result = await Service.GoToDefinitionAsync(file!, line, col);
+        AssertSuccess(result);
+        var data = GetData(result);
+        data["definition"]!["filePath"]!.Value<string>().Should().EndWith("RoslynService.cs");
     }
 
     [Fact]
@@ -94,7 +87,7 @@ public class NavigationTests : RoslynServiceTestBase
 
         foreach (var symbol in results!)
         {
-            symbol["kind"]?.Value<string>().Should().Be("Method");
+            symbol["kind"]!.Value<string>().Should().Be("Method");
         }
     }
 
@@ -117,23 +110,15 @@ public class NavigationTests : RoslynServiceTestBase
     {
         // Find CreateSuccessResponse which is used many times
         var searchResult = await Service.SearchSymbolsAsync("CreateSuccessResponse", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.FindReferencesAsync(file, line, col);
+        AssertSuccess(result);
 
-            var result = await Service.FindReferencesAsync(file, line, col);
-            AssertSuccess(result);
-
-            var data = GetData(result);
-            var references = data["references"] as JArray;
-            references.Should().NotBeNull();
-            references!.Count.Should().BeGreaterThan(1, "CreateSuccessResponse should have many references");
-        }
+        var data = GetData(result);
+        var references = data["references"] as JArray;
+        references.Should().NotBeNull();
+        references!.Count.Should().BeGreaterThan(1, "CreateSuccessResponse should have many references");
     }
 
     [Fact]
@@ -145,8 +130,8 @@ public class NavigationTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["typeName"]?.Value<string>().Should().Contain("RoslynService");
-        data["totalMembers"]?.Value<int>().Should().BeGreaterThan(50, "RoslynService has many methods");
+        data["typeName"]!.Value<string>().Should().Contain("RoslynService");
+        data["totalMembers"]!.Value<int>().Should().BeGreaterThan(50, "RoslynService has many methods");
     }
 
     [Fact]
@@ -163,7 +148,7 @@ public class NavigationTests : RoslynServiceTestBase
 
         foreach (var member in members!)
         {
-            member["kind"]?.Value<string>().Should().Be("Method");
+            member["kind"]!.Value<string>().Should().Be("Method");
         }
     }
 
@@ -176,8 +161,8 @@ public class NavigationTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["methodName"]?.Value<string>().Should().Be("LoadSolutionAsync");
-        data["returnType"]?.Value<string>().Should().Contain("Task");
+        data["name"]!.Value<string>().Should().Be("LoadSolutionAsync");
+        data["returnType"]!.Value<string>().Should().Contain("Task");
         data["parameters"].Should().NotBeNull();
     }
 
@@ -190,7 +175,7 @@ public class NavigationTests : RoslynServiceTestBase
         AssertSuccess(result);
         // May or may not have derived types, just verify structure
         var data = GetData(result);
-        data["baseTypeName"]?.Value<string>().Should().Contain("RoslynService");
+        data["baseType"]!.Value<string>().Should().Contain("RoslynService");
     }
 
     [Fact]
@@ -212,21 +197,13 @@ public class NavigationTests : RoslynServiceTestBase
     {
         // Find a method that is called internally
         var searchResult = await Service.SearchSymbolsAsync("EnsureSolutionLoaded", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.FindCallersAsync(file, line, col);
+        AssertSuccess(result);
 
-            var result = await Service.FindCallersAsync(file, line, col);
-            AssertSuccess(result);
-
-            var data = GetData(result);
-            data["callers"].Should().NotBeNull();
-        }
+        var data = GetData(result);
+        data["callers"].Should().NotBeNull();
     }
 
     [Fact]
@@ -279,7 +256,7 @@ public class NavigationTests : RoslynServiceTestBase
 
         foreach (var symbol in results!)
         {
-            symbol["accessibility"]?.Value<string>().Should().Be("Public");
+            symbol["accessibility"]!.Value<string>().Should().Be("Public");
         }
     }
 }

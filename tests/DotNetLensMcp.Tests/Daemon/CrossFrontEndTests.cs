@@ -100,7 +100,7 @@ public class CrossFrontEndTests
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            MixedSamplePaths.DeleteCopy(folder);
         }
     }
 

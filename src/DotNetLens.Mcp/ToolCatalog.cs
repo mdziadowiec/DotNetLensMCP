@@ -6,7 +6,7 @@ internal static class ToolCatalog
         [
             new() {
                 Name = "roslyn_health_check",
-                Description = "Check the health and status of the Roslyn MCP server and workspace. Returns: server status, solution loaded state, project count, and memory usage. Call this first to verify the server is ready.",
+                Description = "Check the health and status of the Roslyn MCP server and workspace. Returns: server status and version, the loaded solution (path, project and document counts, load time), and configuration. It does not compile, so it answers at once; use get_diagnostics for errors and warnings. Call this first to verify the server is ready.",
                 InputSchema = new
                 {
                     type = "object",
@@ -237,7 +237,7 @@ FILTERS: All specified filters are combined with AND logic. Omit a filter to ski
                     type = "object",
                     properties = new
                     {
-                        includeReferences = new { type = "boolean", description = "Include package references (default: true, limited to 100 per project)" },
+                        includeReferences = new { type = "boolean", description = "Include each project's assembly references as file paths (default: false, limited to 100 per project; referenceCount is always returned)" },
                         includeDocuments = new { type = "boolean", description = "Include document lists (default: false, limited to 500 per project)" },
                         projectNamePattern = new { type = "string", description = "Filter projects by name pattern (supports * and ? wildcards, e.g., '*.Application' or 'MyApp.*')" },
                         maxProjects = new { type = "integer", description = "Maximum number of projects to return (e.g., 10 for large solutions)" },
@@ -788,10 +788,10 @@ Note: VB.NET files are not supported for this operation.",
             },
             new() {
                 Name = "roslyn_change_signature",
-                Description = @"Change a method signature and preview impact on all call sites.
+                Description = @"Preview a method signature change and its impact on all call sites. It does not edit files.
 
 ACTIONS: add (new param), remove, rename, reorder parameters.
-WORKFLOW: (1) Call with preview=true (default) to see affected call sites, (2) Review changes, (3) Call with preview=false to apply.
+WORKFLOW: (1) Call with preview=true (the default) to see the new signature and the affected call sites, (2) edit the declaration and call sites yourself. preview=false returns an INVALID_OPERATION error.
 OUTPUT: oldSignature, newSignature, list of call sites needing updates.
 IMPORTANT: Uses ZERO-BASED coordinates (editor line - 1).
 Note: VB.NET files are not supported for this operation.",
@@ -822,7 +822,7 @@ Note: VB.NET files are not supported for this operation.",
                                 }
                             }
                         },
-                        preview = new { type = "boolean", description = "Preview mode (default: true). Set to false to apply changes." }
+                        preview = new { type = "boolean", description = "Must be true (the default): this tool only previews. false returns an INVALID_OPERATION error." }
                     },
                     required = new[] { "filePath", "line", "column", "changes" }
                 }

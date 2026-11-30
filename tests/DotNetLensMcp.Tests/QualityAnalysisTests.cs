@@ -124,7 +124,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
         var projects = data["projects"] as JArray;
         projects.Should().NotBeNull();
         foreach (var project in projects!)
-            project["project"]?.Value<string>().Should().Contain("DotNetLens.Core");
+            project["project"]!.Value<string>().Should().Contain("DotNetLens.Core");
     }
 
     #endregion
@@ -148,7 +148,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
         var result = await Service.GetOperatorsAsync("NonExistentType99999");
 
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeFalse();
+        json["success"]!.Value<bool>().Should().BeFalse();
     }
 
     [Fact]
@@ -158,7 +158,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
 
         AssertSuccess(result);
         var data = GetData(result);
-        data["typeName"]?.Value<string>().Should().NotBeNullOrEmpty();
+        data["typeName"]!.Value<string>().Should().NotBeNullOrEmpty();
     }
 
     #endregion
@@ -222,7 +222,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
         data["nodes"].Should().NotBeNull();
         data["edges"].Should().NotBeNull();
         data["root"].Should().NotBeNull();
-        data["direction"]?.Value<string>().Should().Be("callees");
+        data["direction"]!.Value<string>().Should().Be("callees");
     }
 
     [Fact]
@@ -238,7 +238,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
         var data = GetData(result);
         data["nodes"].Should().NotBeNull();
         data["edges"].Should().NotBeNull();
-        data["direction"]?.Value<string>().Should().Be("callers");
+        data["direction"]!.Value<string>().Should().Be("callers");
 
         // EnsureSolutionLoaded is called from many places
         var nodes = data["nodes"] as JArray;
@@ -255,7 +255,7 @@ public class QualityAnalysisTests : RoslynServiceTestBase
             direction: "callees");
 
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeFalse();
+        json["success"]!.Value<bool>().Should().BeFalse();
     }
 
     [Fact]
@@ -530,14 +530,14 @@ public class QualityAnalysisVbNetTests : IAsyncLifetime
 
         _service = new RoslynService();
         var result = await _service.LoadSolutionAsync(vbSampleSln);
-        JObject.FromObject(result)["success"]?.Value<bool>().Should()
+        JObject.FromObject(result)["success"]!.Value<bool>().Should()
             .BeTrue("VbNetSample.sln should load successfully");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
 
     private void AssertSuccess(object response) =>
-        JObject.FromObject(response)["success"]?.Value<bool>().Should()
+        JObject.FromObject(response)["success"]!.Value<bool>().Should()
             .BeTrue($"Expected success but got: {JObject.FromObject(response)["error"]}");
 
     private JToken GetData(object response)

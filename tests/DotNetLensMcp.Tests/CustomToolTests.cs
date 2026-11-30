@@ -16,29 +16,21 @@ public class CustomToolTests : RoslynServiceTestBase
     public async Task GetComplexityMetrics_OnMethod_ReturnsAllMetrics()
     {
         var searchResult = await Service.SearchSymbolsAsync("LoadSolutionAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GetComplexityMetricsAsync(file, line, col);
+        AssertSuccess(result);
 
-            var result = await Service.GetComplexityMetricsAsync(file, line, col);
-            AssertSuccess(result);
+        var data = GetData(result);
+        data["scope"]!.Value<string>().Should().Be("method");
+        data["metrics"].Should().NotBeNull();
 
-            var data = GetData(result);
-            data["scope"]?.Value<string>().Should().Be("method");
-            data["metrics"].Should().NotBeNull();
-
-            var metrics = data["metrics"] as JObject;
-            metrics!["cyclomatic"].Should().NotBeNull();
-            metrics["nesting"].Should().NotBeNull();
-            metrics["loc"].Should().NotBeNull();
-            metrics["parameters"].Should().NotBeNull();
-            metrics["cognitive"].Should().NotBeNull();
-        }
+        var metrics = data["metrics"] as JObject;
+        metrics!["cyclomatic"].Should().NotBeNull();
+        metrics["nesting"].Should().NotBeNull();
+        metrics["loc"].Should().NotBeNull();
+        metrics["parameters"].Should().NotBeNull();
+        metrics["cognitive"].Should().NotBeNull();
     }
 
     [Fact]
@@ -48,7 +40,7 @@ public class CustomToolTests : RoslynServiceTestBase
         AssertSuccess(result);
 
         var data = GetData(result);
-        data["scope"]?.Value<string>().Should().Be("file");
+        data["scope"]!.Value<string>().Should().Be("file");
         data["methods"].Should().NotBeNull();
 
         var methods = data["methods"] as JArray;
@@ -66,50 +58,34 @@ public class CustomToolTests : RoslynServiceTestBase
     public async Task GetComplexityMetrics_WithSpecificMetrics_ReturnsOnlyRequested()
     {
         var searchResult = await Service.SearchSymbolsAsync("GetHealthCheckAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GetComplexityMetricsAsync(
+            file, line, col,
+            metrics: new List<string> { "cyclomatic", "loc" });
 
-            var result = await Service.GetComplexityMetricsAsync(
-                file, line, col,
-                metrics: new List<string> { "cyclomatic", "loc" });
+        AssertSuccess(result);
 
-            AssertSuccess(result);
-
-            var data = GetData(result);
-            var metrics = data["metrics"] as JObject;
-            metrics!["cyclomatic"].Should().NotBeNull();
-            metrics["loc"].Should().NotBeNull();
-        }
+        var data = GetData(result);
+        var metrics = data["metrics"] as JObject;
+        metrics!["cyclomatic"].Should().NotBeNull();
+        metrics["loc"].Should().NotBeNull();
     }
 
     [Fact]
     public async Task GetComplexityMetrics_OnComplexMethod_ReturnsHighValues()
     {
         var searchResult = await Service.SearchSymbolsAsync("SemanticQueryAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GetComplexityMetricsAsync(file, line, col);
+        AssertSuccess(result);
 
-            var result = await Service.GetComplexityMetricsAsync(file, line, col);
-            AssertSuccess(result);
+        var data = GetData(result);
+        var metrics = data["metrics"] as JObject;
 
-            var data = GetData(result);
-            var metrics = data["metrics"] as JObject;
-
-            var cyclomatic = metrics!["cyclomatic"]?.Value<int>() ?? 0;
-            cyclomatic.Should().BeGreaterOrEqualTo(1);
-        }
+        var cyclomatic = metrics!["cyclomatic"]?.Value<int>() ?? 0;
+        cyclomatic.Should().BeGreaterOrEqualTo(1);
     }
 
     #endregion
@@ -120,39 +96,23 @@ public class CustomToolTests : RoslynServiceTestBase
     public async Task AddNullChecks_OnMethodWithParameters_GeneratesGuards()
     {
         var searchResult = await Service.SearchSymbolsAsync("LoadSolutionAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.AddNullChecksAsync(file, line, col, preview: true);
 
-            var result = await Service.AddNullChecksAsync(file, line, col, preview: true);
-
-            var json = JObject.FromObject(result);
-            // Verify it processes without error
-        }
+        var json = JObject.FromObject(result);
+        // Verify it processes without error
     }
 
     [Fact]
     public async Task AddNullChecks_OnMethodWithNoParameters_ReturnsNoChanges()
     {
         var searchResult = await Service.SearchSymbolsAsync("GetHealthCheckAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.AddNullChecksAsync(file, line, col, preview: true);
 
-            var result = await Service.AddNullChecksAsync(file, line, col, preview: true);
-
-            var json = JObject.FromObject(result);
-        }
+        var json = JObject.FromObject(result);
     }
 
     #endregion
@@ -163,44 +123,28 @@ public class CustomToolTests : RoslynServiceTestBase
     public async Task GenerateEqualityMembers_OnClass_GeneratesMembers()
     {
         var searchResult = await Service.SearchSymbolsAsync("RoslynService", kind: "Class", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GenerateEqualityMembersAsync(
+            file, line, col,
+            includeOperators: true,
+            preview: true);
 
-            var result = await Service.GenerateEqualityMembersAsync(
-                file, line, col,
-                includeOperators: true,
-                preview: true);
-
-            var json = JObject.FromObject(result);
-        }
+        var json = JObject.FromObject(result);
     }
 
     [Fact]
     public async Task GenerateEqualityMembers_WithoutOperators_GeneratesOnlyMethods()
     {
         var searchResult = await Service.SearchSymbolsAsync("RoslynService", kind: "Class", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.GenerateEqualityMembersAsync(
+            file, line, col,
+            includeOperators: false,
+            preview: true);
 
-            var result = await Service.GenerateEqualityMembersAsync(
-                file, line, col,
-                includeOperators: false,
-                preview: true);
-
-            var json = JObject.FromObject(result);
-        }
+        var json = JObject.FromObject(result);
     }
 
     #endregion
@@ -224,7 +168,7 @@ public class CustomToolTests : RoslynServiceTestBase
         foreach (var typeResult in results)
         {
             typeResult["typeName"].Should().NotBeNull();
-            typeResult["success"]?.Value<bool>().Should().BeTrue();
+            typeResult["success"]!.Value<bool>().Should().BeTrue();
         }
     }
 
@@ -240,18 +184,18 @@ public class CustomToolTests : RoslynServiceTestBase
         var data = GetData(result);
 
         // Batch response has separate results and errors arrays
-        data["successCount"]?.Value<int>().Should().Be(1);
-        data["errorCount"]?.Value<int>().Should().Be(1);
+        data["successCount"]!.Value<int>().Should().Be(1);
+        data["errorCount"]!.Value<int>().Should().Be(1);
 
         var results = data["results"] as JArray;
         results.Should().NotBeNull();
         results!.Count.Should().Be(1);
-        results[0]["success"]?.Value<bool>().Should().BeTrue();
+        results[0]["success"]!.Value<bool>().Should().BeTrue();
 
         var errors = data["errors"] as JArray;
         errors.Should().NotBeNull();
         errors!.Count.Should().Be(1);
-        errors[0]["success"]?.Value<bool>().Should().BeFalse();
+        errors[0]["success"]!.Value<bool>().Should().BeFalse();
     }
 
     [Fact]
@@ -279,7 +223,7 @@ public class CustomToolTests : RoslynServiceTestBase
         results!.Count.Should().Be(1);
 
         var first = results[0];
-        first["typeName"]?.Value<string>().Should().Contain("RoslynService");
+        first["typeName"]!.Value<string>().Should().Contain("RoslynService");
     }
 
     #endregion
@@ -300,8 +244,8 @@ public class CustomToolTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["totalRequested"]?.Value<int>().Should().Be(2);
-        data["successCount"]?.Value<int>().Should().Be(2);
+        data["totalRequested"]!.Value<int>().Should().Be(2);
+        data["successCount"]!.Value<int>().Should().Be(2);
 
         var results = data["results"] as JArray;
         results.Should().NotBeNull();
@@ -309,8 +253,8 @@ public class CustomToolTests : RoslynServiceTestBase
 
         foreach (var methodResult in results)
         {
-            methodResult["success"]?.Value<bool>().Should().BeTrue();
-            methodResult["data"]?["fullSource"].Should().NotBeNull();
+            methodResult["success"]!.Value<bool>().Should().BeTrue();
+            methodResult["data"]!["fullSource"].Should().NotBeNull();
         }
     }
 
@@ -328,8 +272,8 @@ public class CustomToolTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["successCount"]?.Value<int>().Should().Be(1);
-        data["errorCount"]?.Value<int>().Should().Be(1);
+        data["successCount"]!.Value<int>().Should().Be(1);
+        data["errorCount"]!.Value<int>().Should().Be(1);
     }
 
     [Fact]
@@ -341,7 +285,7 @@ public class CustomToolTests : RoslynServiceTestBase
 
         // Assert - should return error for empty list
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeFalse();
+        json["success"]!.Value<bool>().Should().BeFalse();
     }
 
     #endregion
@@ -363,7 +307,7 @@ public class CustomToolTests : RoslynServiceTestBase
         var data = GetData(result);
         data["signature"].Should().NotBeNull();
         data["outgoingCalls"].Should().NotBeNull();
-        data["totalOutgoingCalls"]?.Value<int>().Should().BeGreaterOrEqualTo(0);
+        data["totalOutgoingCalls"]!.Value<int>().Should().BeGreaterOrEqualTo(0);
     }
 
     [Fact]
@@ -381,7 +325,7 @@ public class CustomToolTests : RoslynServiceTestBase
         var data = GetData(result);
         data["signature"].Should().NotBeNull();
         // outgoingCalls should be null when not requested
-        data["outgoingCalls"]?.Type.Should().Be(JTokenType.Null);
+        data["outgoingCalls"]!.Type.Should().Be(JTokenType.Null);
     }
 
     [Fact]
@@ -402,8 +346,8 @@ public class CustomToolTests : RoslynServiceTestBase
         data["signature"].Should().NotBeNull();
         data["callers"].Should().NotBeNull();
         data["outgoingCalls"].Should().NotBeNull();
-        data["callersShown"]?.Value<int>().Should().BeLessThanOrEqualTo(5);
-        data["outgoingCallsShown"]?.Value<int>().Should().BeLessThanOrEqualTo(10);
+        data["callersShown"]!.Value<int>().Should().BeLessThanOrEqualTo(5);
+        data["outgoingCallsShown"]!.Value<int>().Should().BeLessThanOrEqualTo(10);
     }
 
     #endregion

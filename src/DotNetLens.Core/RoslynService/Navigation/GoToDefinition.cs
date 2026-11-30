@@ -29,7 +29,7 @@ public partial class RoslynService
                 ErrorCodes.SymbolNotFound,
                 "Symbol definition not in source",
                 hint: "Symbol is defined in metadata (external library). Use get_type_members to explore its API.",
-                context: new { symbolName = symbol!.Name, symbolKind = symbol.Kind.ToString(), fullyQualifiedName = symbol.ToDisplayString() }
+                context: new { symbolName = symbol!.Name, symbolKind = symbol.Kind.ToString(), fullyQualifiedName = QualifiedName(symbol) }
             );
         }
 
@@ -42,7 +42,7 @@ public partial class RoslynService
                 {
                     name = symbol!.Name,
                     kind = symbol.Kind.ToString(),
-                    fullyQualifiedName = symbol.ToDisplayString(),
+                    fullyQualifiedName = QualifiedName(symbol),
                     containingType = symbol.ContainingType?.ToDisplayString(),
                     containingNamespace = symbol.ContainingNamespace?.ToDisplayString()
                 },

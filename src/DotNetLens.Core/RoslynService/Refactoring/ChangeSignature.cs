@@ -8,8 +8,8 @@ namespace DotNetLensMcp;
 public partial class RoslynService
 {
     /// <summary>
-    /// Changes a method signature and updates all call sites.
-    /// Supports add, remove, rename, and reorder parameter operations.
+    /// Previews a method signature change: the new signature and the call sites it affects.
+    /// Supports add, remove, rename, and reorder parameter operations. It does not edit files.
     /// </summary>
     public async Task<object> ChangeSignatureAsync(
         string filePath,
@@ -22,6 +22,15 @@ public partial class RoslynService
 
         if (await GetCSharpOnlyToolErrorAsync(filePath, "change_signature") is { } unsupportedLanguageError)
             return unsupportedLanguageError;
+
+        if (!preview)
+        {
+            return CreateErrorResponse(
+                ErrorCodes.InvalidOperation,
+                "change_signature cannot apply changes; it only previews them",
+                hint: "Run it with preview=true and edit the declaration and call sites it lists. To rename a parameter, use rename_symbol.",
+                context: new { filePath, line, column });
+        }
 
         var document = _solution!.Projects
             .SelectMany(p => p.Documents)
@@ -187,32 +196,6 @@ public partial class RoslynService
 
         // Include the definition file
         filesAffected.Add(filePath);
-
-        if (!preview)
-        {
-            // Actually apply the changes
-            // Note: For now, we'll just generate the new signature - actual file editing would require DocumentEditor
-            // This is a simplified implementation that returns what needs to change
-
-            return CreateSuccessResponse(
-                data: new
-                {
-                    applied = true,
-                    methodName = methodSymbol.Name,
-                    containingType = methodSymbol.ContainingType.ToDisplayString(),
-                    oldSignature,
-                    newSignature,
-                    callSitesCount = callSites.Count,
-                    filesModified = filesAffected.ToList(),
-                    message = "Signature change applied. Use rename_symbol for safe refactoring across the solution."
-                },
-                suggestedNextTools: new[]
-                {
-                    "get_diagnostics to check for any errors",
-                    "find_references to verify all call sites updated"
-                }
-            );
-        }
 
         return CreateSuccessResponse(
             data: new

@@ -32,7 +32,7 @@ public sealed class MixedSampleServiceFixture : IAsyncLifetime
         await Host.StartAsync();
         (Service, _rpc) = await DaemonConnection.ConnectAsync(PipeName, null, TimeSpan.FromSeconds(10));
         var result = JObject.Parse(await Service.WaitForInitialLoadAsync());
-        result["success"]?.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
+        result["success"]!.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
     }
 
     /// <summary>

@@ -17,9 +17,19 @@ public class InfrastructureTests : RoslynServiceTestBase
 
         // Assert - health check has different structure (status, solution.loaded, etc.)
         var json = JObject.FromObject(result);
-        json["status"]?.Value<string>().Should().Be("Ready");
-        json["solution"]?["loaded"]?.Value<bool>().Should().BeTrue();
-        json["solution"]?["path"]?.Value<string>().Should().EndWith("DotNetLensMcp.sln");
+        json["status"]!.Value<string>().Should().Be("Ready");
+        json["solution"]!["loaded"]!.Value<bool>().Should().BeTrue();
+        json["solution"]!["path"]!.Value<string>().Should().EndWith("DotNetLensMcp.sln");
+    }
+
+    [Fact]
+    public async Task GetHealthCheck_DoesNotReportPartialDiagnosticCounts()
+    {
+        // Counting diagnostics compiles projects (33 s on a 560-project solution) and covered only
+        // the first five projects, so health_check leaves errors to get_diagnostics.
+        var json = JObject.FromObject(await Service.GetHealthCheckAsync());
+
+        ((JObject)json["solution"]!).Properties().Select(p => p.Name).Should().NotContain(new[] { "errors", "warnings" });
     }
 
     [Fact]
@@ -32,7 +42,7 @@ public class InfrastructureTests : RoslynServiceTestBase
         var result = await Service.GetHealthCheckAsync();
 
         var json = JObject.FromObject(result);
-        json["serverVersion"]?.Value<string>().Should().Be(mcpVersion);
+        json["serverVersion"]!.Value<string>().Should().Be(mcpVersion);
     }
 
     [Fact]
@@ -43,7 +53,7 @@ public class InfrastructureTests : RoslynServiceTestBase
 
         AssertSuccess(result);
         var data = GetData(result);
-        data["projectCount"]?.Value<int>().Should().BeGreaterOrEqualTo(1);
+        data["projectCount"]!.Value<int>().Should().BeGreaterOrEqualTo(1);
     }
 
     [Fact]
@@ -56,7 +66,7 @@ public class InfrastructureTests : RoslynServiceTestBase
         var result = await Service.LoadSolutionAsync(invalidPath);
 
         // Assert
-        AssertError(result, "not_found");
+        AssertError(result, ErrorCodes.FileNotFound);
     }
 
     [Fact]
@@ -79,7 +89,7 @@ public class InfrastructureTests : RoslynServiceTestBase
         {
             var project = projects.FirstOrDefault(p => p["name"]?.Value<string>() == name);
             project.Should().NotBeNull($"project {name} should be in the solution");
-            project!["language"]?.Value<string>().Should().Be("C#");
+            project!["language"]!.Value<string>().Should().Be("C#");
         }
     }
 
@@ -121,7 +131,7 @@ public class InfrastructureTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["mermaid"]?.Value<string>().Should().Contain("graph");
+        data["graph"]!.Value<string>().Should().Contain("graph");
     }
 
     [Fact]
@@ -159,7 +169,7 @@ public class InfrastructureTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["totalSynced"]?.Value<int>().Should().BeGreaterOrEqualTo(0);
+        data["totalSynced"]!.Value<int>().Should().BeGreaterOrEqualTo(0);
         data["updated"].Should().NotBeNull();
         data["added"].Should().NotBeNull();
         data["removed"].Should().NotBeNull();
@@ -179,7 +189,7 @@ public class InfrastructureTests : RoslynServiceTestBase
         updatedFiles.Should().NotBeNull();
 
         // Should have synced exactly 1 file
-        data["totalSynced"]?.Value<int>().Should().Be(1);
+        data["totalSynced"]!.Value<int>().Should().Be(1);
     }
 
     [Fact]
@@ -192,6 +202,6 @@ public class InfrastructureTests : RoslynServiceTestBase
         AssertSuccess(result);
         var data = GetData(result);
         // Nothing to sync for non-existent file not in solution
-        data["totalSynced"]?.Value<int>().Should().Be(0);
+        data["totalSynced"]!.Value<int>().Should().Be(0);
     }
 }

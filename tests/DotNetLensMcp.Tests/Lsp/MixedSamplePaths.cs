@@ -39,6 +39,30 @@ internal static class MixedSamplePaths
         return target;
     }
 
+    /// <summary>
+    /// Deletes a folder made by <see cref="CopyToTemp"/>, retrying for a few seconds while a file in
+    /// it is still open.
+    /// </summary>
+    /// <remarks>
+    /// A file a test has just written can stay open briefly in another process (on Windows, most
+    /// likely a virus scanner), which makes an immediate delete fail.
+    /// </remarks>
+    public static void DeleteCopy(string folder)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 25)
+            {
+                Thread.Sleep(200);
+            }
+        }
+    }
+
     private static string FindRepoRoot()
     {
         var dir = Directory.GetCurrentDirectory();

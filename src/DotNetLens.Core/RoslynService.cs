@@ -84,6 +84,15 @@ public partial class RoslynService : IDisposable
     }
 
     /// <summary>
+    /// Gets the most diagnostics that get_diagnostics returns; <c>ROSLYN_MAX_DIAGNOSTICS</c>, 100 by default.
+    /// </summary>
+    internal int MaxDiagnostics
+    {
+        get => _maxDiagnostics;
+        init => _maxDiagnostics = value;
+    }
+
+    /// <summary>
     /// Gets or sets the token that cancels the tool call running in the current async flow.
     /// </summary>
     /// <remarks>
@@ -308,6 +317,17 @@ public partial class RoslynService : IDisposable
 
         return await SymbolFinder.FindSourceDefinitionAsync(symbol, _solution, ct) ?? symbol;
     }
+
+    /// <summary>
+    /// Formats a symbol as a qualified name, such as <c>Ns.Type.Method(int)</c>, in either language.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ISymbol.ToDisplayString(SymbolDisplayFormat?)"/> without a format uses each
+    /// language's error-message format, and the Visual Basic one renders a member as its declaration
+    /// (<c>Public Function GetValue() As Integer</c>) with no containing type. The C# format names
+    /// members of both languages the same way, with parameter types in the symbol's own language.
+    /// </remarks>
+    private static string QualifiedName(ISymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
 
     /// <summary>
     /// Gets the in-source locations of a symbol, also when it is declared in a project of another language.
@@ -574,50 +594,29 @@ public partial class RoslynService : IDisposable
         return bestMatch;
     }
 
-    public async Task<object> GetHealthCheckAsync()
+    public Task<object> GetHealthCheckAsync()
     {
         var serverVersion = typeof(RoslynService).Assembly
             .GetName().Version is { } ver ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "unknown";
 
         if (_solution == null || _workspace == null)
         {
-            return new
+            return Task.FromResult<object>(new
             {
                 status = "Not Ready",
                 serverVersion,
                 message = "No solution loaded. Call roslyn:load_solution first or set DOTNET_SOLUTION_PATH environment variable.",
                 solution = (object?)null,
                 workspace = (object?)null
-            };
+            });
         }
 
-        // Get diagnostic summary
-        var errorCount = 0;
-        var warningCount = 0;
-
-        try
-        {
-            foreach (var project in _solution.Projects.Take(5)) // Sample first 5 projects for quick health check
-            {
-                var compilation = await GetProjectCompilationAsync(project);
-                if (compilation != null)
-                {
-                    var diagnostics = compilation.GetDiagnostics();
-                    errorCount += diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
-                    warningCount += diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            // Diagnostic errors must not prevent the health check from returning.
-            Console.Error.WriteLine($"[Warning] Health check diagnostics failed: {ex.Message}");
-        }
-
+        // No diagnostic counts: they need compilations, which take seconds to minutes on a large
+        // solution, and the health check must answer at once. get_diagnostics reports errors.
         var projectCount = _solution.ProjectIds.Count;
         var documentCount = _solution.Projects.Sum(p => p.DocumentIds.Count);
 
-        return new
+        return Task.FromResult<object>(new
         {
             status = "Ready",
             serverVersion,
@@ -628,9 +627,7 @@ public partial class RoslynService : IDisposable
                 path = _solution.FilePath,
                 projects = projectCount,
                 documents = documentCount,
-                loadedAt = _solutionLoadedAt?.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-                errors = errorCount,
-                warnings = warningCount
+                loadedAt = _solutionLoadedAt?.ToString("yyyy-MM-ddTHH:mm:ssZ")
             },
             workspace = new
             {
@@ -651,7 +648,7 @@ public partial class RoslynService : IDisposable
                 timeoutSeconds = _timeoutSeconds,
                 semanticCacheEnabled = Environment.GetEnvironmentVariable("ROSLYN_ENABLE_SEMANTIC_CACHE") != "false"
             }
-        };
+        });
     }
 
     // Helper methods
@@ -1255,7 +1252,7 @@ public partial class RoslynService : IDisposable
         {
             ["name"] = symbol.Name,
             ["kind"] = symbol.Kind.ToString(),
-            ["fullyQualifiedName"] = symbol.ToDisplayString(),
+            ["fullyQualifiedName"] = QualifiedName(symbol),
             ["containingType"] = symbol.ContainingType?.ToDisplayString(),
             ["containingNamespace"] = symbol.ContainingNamespace?.ToDisplayString(),
             ["assembly"] = symbol.ContainingAssembly?.Name,
@@ -1466,7 +1463,7 @@ public partial class RoslynService : IDisposable
                 var result = new Dictionary<string, object>
                 {
                     ["name"] = symbol.Name,
-                    ["fullyQualifiedName"] = symbol.ToDisplayString(),
+                    ["fullyQualifiedName"] = QualifiedName(symbol),
                     ["kind"] = symbolKind,
                     ["accessibility"] = symbol.DeclaredAccessibility.ToString(),
                     ["isStatic"] = symbol.IsStatic,

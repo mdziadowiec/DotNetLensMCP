@@ -87,7 +87,7 @@ What typically needs updating:
 | Front-end/daemon contract | `DotNetLens.Contracts/IDaemonService.cs`, `DaemonConnector.cs` | Typed pipe contract (generic tool call + editor calls); connect-or-start one daemon per pipe name |
 | Shared daemon        | `DotNetLens.Daemon/LocalDaemonHost.cs`, `DaemonSession.cs` | Pipe server, one FIFO queue for all clients, call cancellation (`RoslynService.CallCancellation`), per-connection overlays, idle exit, `workspaceChanged` / `documentsReset` notifications |
 | Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
-| Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.csproj`, file watcher, incremental sync               |
+| Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.slnx`/`.csproj`; no file watcher: `sync_documents` reads changed files again |
 
 ---
 

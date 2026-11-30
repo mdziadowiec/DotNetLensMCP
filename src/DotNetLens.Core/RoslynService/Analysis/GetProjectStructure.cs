@@ -82,7 +82,8 @@ public partial class RoslynService
                 filePath = FormatPath(project.FilePath),
                 language = project.Language,
                 outputPath = project.OutputFilePath,
-                targetFramework = project.CompilationOptions?.Platform.ToString(),
+                targetFramework = TargetFrameworkOf(project.Name, project.OutputFilePath),
+                platform = project.CompilationOptions?.Platform.ToString(),
                 documentCount,
                 referenceCount,
                 references = includeReferences ? (referenceCount > MaxProjectStructureReferences ? references!.Concat(new[] { $"... and {referenceCount - MaxProjectStructureReferences} more" }).ToList() : references) : null,
@@ -106,6 +107,29 @@ public partial class RoslynService
             returnedCount: projects.Count
         ));
     }
+
+    /// <summary>
+    /// Gets a project's target framework moniker, such as <c>net8.0</c>, which Roslyn does not expose.
+    /// </summary>
+    /// <remarks>
+    /// MSBuildWorkspace names each target of a multi-targeted project <c>Name(tfm)</c>. A single-target
+    /// project keeps its plain name, so the SDK output folder, which is named after the framework, is used.
+    /// </remarks>
+    /// <returns>The moniker, or <see langword="null"/> when neither the name nor the output folder gives one.</returns>
+    internal static string? TargetFrameworkOf(string projectName, string? outputFilePath)
+    {
+        var open = projectName.LastIndexOf('(');
+        if (open > 0 && projectName.EndsWith(')'))
+            return projectName[(open + 1)..^1];
+
+        var folder = Path.GetFileName(Path.GetDirectoryName(outputFilePath));
+        return folder != null && TargetFrameworkFolder.IsMatch(folder) ? folder : null;
+    }
+
+    // net48, net8.0, net10.0-windows, netstandard2.0, netcoreapp3.1
+    private static readonly System.Text.RegularExpressions.Regex TargetFrameworkFolder = new(
+        @"^(net\d+(\.\d+)?(-[\w.]+)?|netstandard\d+\.\d+|netcoreapp\d+\.\d+)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private IEnumerable<Project> GetFilteredProjects(string? projectNamePattern, int? maxProjects)
     {

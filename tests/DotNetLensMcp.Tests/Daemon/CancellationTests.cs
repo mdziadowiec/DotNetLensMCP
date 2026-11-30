@@ -91,7 +91,7 @@ public class CallCancellationTests : IAsyncLifetime
     {
         _service = new RoslynService();
         var result = JObject.FromObject(await _service.LoadSolutionAsync(MixedSamplePaths.SolutionPath));
-        result["success"]?.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
+        result["success"]!.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
     }
 
     public Task DisposeAsync()

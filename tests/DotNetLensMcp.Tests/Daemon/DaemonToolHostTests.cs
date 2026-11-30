@@ -395,7 +395,7 @@ public class DaemonToolHostTests
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            MixedSamplePaths.DeleteCopy(folder);
         }
     }
 

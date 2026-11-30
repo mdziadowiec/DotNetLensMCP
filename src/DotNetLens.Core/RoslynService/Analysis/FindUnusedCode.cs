@@ -115,7 +115,7 @@ public partial class RoslynService
                             unusedSymbols.Add(new
                             {
                                 name = typeSymbol.Name,
-                                fullyQualifiedName = typeSymbol.ToDisplayString(),
+                                fullyQualifiedName = QualifiedName(typeSymbol),
                                 kind,
                                 accessibility = typeSymbol.DeclaredAccessibility.ToString(),
                                 filePath = FormatPath(lineSpan.Path),
@@ -181,7 +181,7 @@ public partial class RoslynService
                             unusedSymbols.Add(new
                             {
                                 name = member.Name,
-                                fullyQualifiedName = member.ToDisplayString(),
+                                fullyQualifiedName = QualifiedName(member),
                                 kind,
                                 accessibility = member.DeclaredAccessibility.ToString(),
                                 containingType = member.ContainingType?.ToDisplayString(),

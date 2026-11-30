@@ -21,7 +21,7 @@ public class CrossLanguageTests : IAsyncLifetime
     {
         _service = new RoslynService();
         var result = JObject.FromObject(await _service.LoadSolutionAsync(MixedSamplePaths.SolutionPath));
-        result["success"]?.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
+        result["success"]!.Value<bool>().Should().BeTrue($"MixedSample should load: {result["error"]}");
 
         _csLines = (await File.ReadAllTextAsync(MixedSamplePaths.VbConsumerCs)).ReplaceLineEndings("\n").Split('\n');
         _vbLines = (await File.ReadAllTextAsync(MixedSamplePaths.TestServiceVb)).ReplaceLineEndings("\n").Split('\n');
@@ -66,7 +66,7 @@ public class CrossLanguageTests : IAsyncLifetime
 
         var data = Data(await _service.GetSymbolInfoAsync(MixedSamplePaths.VbConsumerCs, line, column));
 
-        IsTestServiceVb(data["location"]?["filePath"]?.Value<string>()).Should().BeTrue($"symbol info was {data}");
+        IsTestServiceVb(data["location"]!["filePath"]!.Value<string>()).Should().BeTrue($"symbol info was {data}");
         data["location"]!["line"]!.Value<int>().Should().Be(VbLine("Public Sub DoWork()"));
     }
 
@@ -78,7 +78,7 @@ public class CrossLanguageTests : IAsyncLifetime
         var data = Data(await _service.GetMethodOverloadsAsync(MixedSamplePaths.VbConsumerCs, line, column));
 
         var overload = ((JArray)data["overloads"]!).Single();
-        IsTestServiceVb(overload["location"]?["filePath"]?.Value<string>()).Should().BeTrue($"overload was {overload}");
+        IsTestServiceVb(overload["location"]!["filePath"]!.Value<string>()).Should().BeTrue($"overload was {overload}");
         overload["location"]!["line"]!.Value<int>().Should().Be(VbLine("Public Sub DoWork()"));
     }
 
@@ -142,7 +142,7 @@ public class CrossLanguageTests : IAsyncLifetime
         {
             var call = calls.Single(c => c["shortName"]!.Value<string>() == $"TestService.{name}");
             call["isExternal"]!.Value<bool>().Should().BeFalse($"{name} is declared in the solution's VB.NET project");
-            IsTestServiceVb(call["location"]?["filePath"]?.Value<string>()).Should().BeTrue($"call was {call}");
+            IsTestServiceVb(call["location"]!["filePath"]!.Value<string>()).Should().BeTrue($"call was {call}");
             call["location"]!["line"]!.Value<int>().Should().Be(VbLine(declaration));
         }
     }
@@ -166,7 +166,7 @@ public class CrossLanguageTests : IAsyncLifetime
         var edges = ((JArray)data["edges"]!).ToList();
         var doWork = nodes.Single(n => n["name"]!.Value<string>() == "TestService.DoWork");
         doWork["isExternal"]!.Value<bool>().Should().BeFalse();
-        IsTestServiceVb(doWork["filePath"]?.Value<string>()).Should().BeTrue($"node was {doWork}");
+        IsTestServiceVb(doWork["filePath"]!.Value<string>()).Should().BeTrue($"node was {doWork}");
 
         var doWorkId = doWork["id"]!.Value<string>();
         edges.Should().Contain(e => e["from"]!.Value<string>() == doWorkId,
@@ -221,7 +221,7 @@ public class CrossLanguageTests : IAsyncLifetime
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            MixedSamplePaths.DeleteCopy(folder);
         }
     }
 
@@ -237,6 +237,19 @@ public class CrossLanguageTests : IAsyncLifetime
         response["success"]!.Value<bool>().Should().BeFalse();
         ((JObject)response["error"]!).GetValue("message", StringComparison.OrdinalIgnoreCase)!.Value<string>()
             .Should().Be("Cannot rename symbol");
+    }
+
+    [Theory]
+    [InlineData("Helper", "VbNetSample.VbNetSample.TestService.Helper(Integer)")]
+    [InlineData("_value", "VbNetSample.VbNetSample.TestService._value")]
+    [InlineData("Greet", "CsSample.Class1.Greet(string)")]
+    public async Task SearchSymbols_FullyQualifiedName_IsQualifiedInBothLanguages(string query, string expected)
+    {
+        var data = Data(await _service.SearchSymbolsAsync(query, kind: null, maxResults: 10));
+
+        var symbol = ((JArray)data["results"]!).Single(s => s["name"]!.Value<string>() == query);
+        symbol["fullyQualifiedName"]!.Value<string>().Should().Be(expected,
+            "a VB.NET member reads as a qualified name too, not as its declaration ('Private Function ...')");
     }
 
     private (int Line, int Column) CsPosition(string lineText, string name)
@@ -259,7 +272,7 @@ public class CrossLanguageTests : IAsyncLifetime
     private static JToken Data(object response)
     {
         var json = JObject.FromObject(response);
-        json["success"]?.Value<bool>().Should().BeTrue($"expected success but got: {json["error"]}");
+        json["success"]!.Value<bool>().Should().BeTrue($"expected success but got: {json["error"]}");
         return json["data"]!;
     }
 }

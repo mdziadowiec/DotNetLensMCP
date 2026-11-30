@@ -42,7 +42,7 @@ public class AnalysisTests : RoslynServiceTestBase
 
         foreach (var diag in diagnostics ?? new JArray())
         {
-            diag["filePath"]?.Value<string>().Should().Contain("RoslynService");
+            diag["filePath"]!.Value<string>().Should().Contain("RoslynService");
         }
     }
 
@@ -63,7 +63,7 @@ public class AnalysisTests : RoslynServiceTestBase
 
         foreach (var diag in diagnostics ?? new JArray())
         {
-            diag["severity"]?.Value<string>().Should().Be("Error");
+            diag["severity"]!.Value<string>().Should().Be("Error");
         }
     }
 
@@ -72,43 +72,29 @@ public class AnalysisTests : RoslynServiceTestBase
     {
         // Find a method with local variables
         var searchResult = await Service.SearchSymbolsAsync("LoadSolutionAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, startLine, _) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var startLine = symbol["line"]?.Value<int>() ?? 0;
+        var result = await Service.AnalyzeDataFlowAsync(
+            file,
+            startLine: startLine + 1,
+            endLine: startLine + 5);
 
-            var result = await Service.AnalyzeDataFlowAsync(
-                file,
-                startLine: startLine + 1,
-                endLine: startLine + 5);
-
-            // May succeed or give meaningful error
-            var json = JObject.FromObject(result);
-        }
+        // May succeed or give meaningful error
+        var json = JObject.FromObject(result);
     }
 
     [Fact]
     public async Task AnalyzeControlFlow_OnMethodBody_ReturnsFlowInfo()
     {
         var searchResult = await Service.SearchSymbolsAsync("LoadSolutionAsync", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, startLine, _) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var startLine = symbol["line"]?.Value<int>() ?? 0;
+        var result = await Service.AnalyzeControlFlowAsync(
+            file,
+            startLine: startLine + 1,
+            endLine: startLine + 5);
 
-            var result = await Service.AnalyzeControlFlowAsync(
-                file,
-                startLine: startLine + 1,
-                endLine: startLine + 5);
-
-            var json = JObject.FromObject(result);
-        }
+        var json = JObject.FromObject(result);
     }
 
     [Fact]
@@ -120,8 +106,8 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["filePath"]?.Value<string>().Should().Contain("RoslynService");
-        data["lineCount"]?.Value<int>().Should().BeGreaterThan(1000);
+        data["filePath"]!.Value<string>().Should().Contain("RoslynService");
+        data["lineCount"]!.Value<int>().Should().BeGreaterThan(1000);
         data["typeDeclarations"].Should().NotBeNull();
     }
 
@@ -134,8 +120,8 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["typeName"]?.Value<string>().Should().Contain("RoslynService");
-        data["typeKind"]?.Value<string>().Should().Be("Class");
+        data["typeName"]!.Value<string>().Should().Contain("RoslynService");
+        data["typeKind"]!.Value<string>().Should().Be("Class");
         data["memberSummary"].Should().NotBeNull();
     }
 
@@ -151,8 +137,7 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["methodName"]?.Value<string>().Should().Be("LoadSolutionAsync");
-        data["signature"].Should().NotBeNull();
+        data["signature"]!["name"]!.Value<string>().Should().Be("LoadSolutionAsync");
     }
 
     [Fact]
@@ -164,8 +149,8 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["source"]?.Value<string>().Should().Contain("HealthCheck");
-        data["lineCount"]?.Value<int>().Should().BeGreaterThan(0);
+        data["fullSource"]!.Value<string>().Should().Contain("HealthCheck");
+        data["lineCount"]!.Value<int>().Should().BeGreaterThan(0);
     }
 
     [Fact]
@@ -197,7 +182,7 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["compiles"]?.Value<bool>().Should().BeTrue();
+        data["compiles"]!.Value<bool>().Should().BeTrue();
     }
 
     [Fact]
@@ -210,7 +195,7 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["compiles"]?.Value<bool>().Should().BeFalse();
+        data["compiles"]!.Value<bool>().Should().BeFalse();
         data["errors"].Should().NotBeNull();
     }
 
@@ -223,7 +208,7 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["compatible"]?.Value<bool>().Should().BeTrue();
+        data["compatible"]!.Value<bool>().Should().BeTrue();
     }
 
     [Fact]
@@ -235,7 +220,7 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["compatible"]?.Value<bool>().Should().BeFalse();
+        data["compatible"]!.Value<bool>().Should().BeFalse();
     }
 
     [Fact]
@@ -247,7 +232,7 @@ public class AnalysisTests : RoslynServiceTestBase
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        data["typeName"]?.Value<string>().Should().Contain("RoslynService");
+        data["typeName"]!.Value<string>().Should().Contain("RoslynService");
         data["constructors"].Should().NotBeNull();
     }
 
@@ -256,23 +241,15 @@ public class AnalysisTests : RoslynServiceTestBase
     {
         // Find a method to analyze
         var searchResult = await Service.SearchSymbolsAsync("CreateSuccessResponse", kind: "Method", maxResults: 10);
-        var symbols = GetData(searchResult)["symbols"] as JArray;
+        var (file, line, col) = FirstLocation(searchResult);
 
-        if (symbols?.Count > 0)
-        {
-            var symbol = symbols[0];
-            var file = symbol["filePath"]?.Value<string>()!;
-            var line = symbol["line"]?.Value<int>() ?? 0;
-            var col = symbol["column"]?.Value<int>() ?? 0;
+        var result = await Service.AnalyzeChangeImpactAsync(
+            file, line, col,
+            changeType: "rename",
+            newValue: "CreateSuccess");
 
-            var result = await Service.AnalyzeChangeImpactAsync(
-                file, line, col,
-                changeType: "rename",
-                newValue: "CreateSuccess");
-
-            AssertSuccess(result);
-            var data = GetData(result);
-            data["impactedLocations"].Should().NotBeNull();
-        }
+        AssertSuccess(result);
+        var data = GetData(result);
+        data["impactedLocations"].Should().NotBeNull();
     }
 }

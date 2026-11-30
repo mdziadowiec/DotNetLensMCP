@@ -38,7 +38,7 @@ public abstract class RoslynServiceTestBase : IAsyncLifetime
 
         // Verify solution loaded successfully
         var json = JObject.FromObject(result);
-        json["success"]?.Value<bool>().Should().BeTrue("Solution should load successfully");
+        json["success"]!.Value<bool>().Should().BeTrue("Solution should load successfully");
     }
 
     public Task DisposeAsync()
@@ -53,7 +53,7 @@ public abstract class RoslynServiceTestBase : IAsyncLifetime
     protected void AssertSuccess(object response)
     {
         var json = JObject.FromObject(response);
-        json["success"]?.Value<bool>().Should().BeTrue(
+        json["success"]!.Value<bool>().Should().BeTrue(
             $"Expected success but got: {json["error"]}");
     }
 
@@ -63,11 +63,13 @@ public abstract class RoslynServiceTestBase : IAsyncLifetime
     protected void AssertError(object response, string? errorCodeContains = null)
     {
         var json = JObject.FromObject(response);
-        json["success"]?.Value<bool>().Should().BeFalse();
+        json["success"]!.Value<bool>().Should().BeFalse();
 
         if (errorCodeContains != null)
         {
-            json["error"]?["code"]?.Value<string>().Should().Contain(errorCodeContains);
+            // Newtonsoft keeps RoslynError's PascalCase property names ("Code").
+            ((JObject)json["error"]!).GetValue("code", StringComparison.OrdinalIgnoreCase)!.Value<string>()
+                .Should().Contain(errorCodeContains);
         }
     }
 
@@ -79,5 +81,22 @@ public abstract class RoslynServiceTestBase : IAsyncLifetime
         var json = JObject.FromObject(response);
         AssertSuccess(response);
         return json["data"]!;
+    }
+
+    /// <summary>
+    /// Gets where the first result of a search_symbols response is declared.
+    /// </summary>
+    /// <remarks>
+    /// Fails when the search found nothing, so a test cannot pass without running its checks.
+    /// </remarks>
+    /// <returns>The absolute file path and the zero-based line and column.</returns>
+    protected (string File, int Line, int Column) FirstLocation(object searchResponse)
+    {
+        var results = GetData(searchResponse)["results"] as JArray;
+        results.Should().NotBeNullOrEmpty("the search must find the symbol the test works on");
+
+        var location = results![0]["location"]!;
+        var file = Path.GetFullPath(location["filePath"]!.Value<string>()!, Path.GetDirectoryName(SolutionPath)!);
+        return (file, location["line"]!.Value<int>(), location["column"]!.Value<int>());
     }
 }
