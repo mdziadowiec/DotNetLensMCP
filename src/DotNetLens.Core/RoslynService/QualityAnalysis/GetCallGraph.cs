@@ -36,16 +36,14 @@ public partial class RoslynService
         nodes[rootFqn] = MakeCallGraphNode(rootMethod, isRoot: true);
         visited.Add(rootFqn);
 
-        var queue = new Queue<(IMethodSymbol sym, int remainingDepth)>();
-        queue.Enqueue((rootMethod.OriginalDefinition, depth));
+        var queue = new Queue<(IMethodSymbol Symbol, string Fqn, int RemainingDepth)>();
+        queue.Enqueue((rootMethod.OriginalDefinition, rootFqn, depth));
 
         using var cts = CreateTimeoutCts();
         while (queue.Count > 0)
         {
-            var (current, remaining) = queue.Dequeue();
+            var (current, currentFqn, remaining) = queue.Dequeue();
             if (remaining <= 0) continue;
-
-            var currentFqn = current.ToDisplayString();
 
             if (direction is "callees" or "both")
                 await ExpandCalleesAsync(current, currentFqn, remaining, nodes, edges, visited, cycleNodes, queue);
@@ -83,7 +81,7 @@ public partial class RoslynService
         List<object> edges,
         HashSet<string> visited,
         HashSet<string> cycleNodes,
-        Queue<(IMethodSymbol, int)> queue)
+        Queue<(IMethodSymbol, string, int)> queue)
     {
         var srcLocation = method.Locations.FirstOrDefault(l => l.IsInSource);
         if (srcLocation?.SourceTree == null) return;
@@ -117,10 +115,13 @@ public partial class RoslynService
             }
 
             visited.Add(calleeFqn);
-            nodes[calleeFqn] = MakeCallGraphNode(callee0, isRoot: false);
+            // A callee in a project of the other language is metadata here. Follow it into its declaration,
+            // but keep the key this caller gave it, so the node's outgoing edges use the same key.
+            var declaration = await ToSourceDefinitionAsync(callee0) as IMethodSymbol ?? callee0;
+            nodes[calleeFqn] = MakeCallGraphNode(callee0, isRoot: false, declaration);
 
-            if (remaining > 1 && callee0.Locations.Any(l => l.IsInSource))
-                queue.Enqueue((callee0, remaining - 1));
+            if (remaining > 1 && declaration.Locations.Any(l => l.IsInSource))
+                queue.Enqueue((declaration, calleeFqn, remaining - 1));
         }
     }
 
@@ -132,7 +133,7 @@ public partial class RoslynService
         List<object> edges,
         HashSet<string> visited,
         HashSet<string> cycleNodes,
-        Queue<(IMethodSymbol, int)> queue,
+        Queue<(IMethodSymbol, string, int)> queue,
         CancellationToken cancellationToken = default)
     {
         var callers = await SymbolFinder.FindCallersAsync(method, _solution!, cancellationToken: cancellationToken);
@@ -156,13 +157,13 @@ public partial class RoslynService
             nodes[callerFqn] = MakeCallGraphNode(caller0, isRoot: false);
 
             if (remaining > 1 && caller0.Locations.Any(l => l.IsInSource))
-                queue.Enqueue((caller0, remaining - 1));
+                queue.Enqueue((caller0, callerFqn, remaining - 1));
         }
     }
 
-    private object MakeCallGraphNode(IMethodSymbol method, bool isRoot)
+    private object MakeCallGraphNode(IMethodSymbol method, bool isRoot, IMethodSymbol? declaration = null)
     {
-        var srcLoc = method.Locations.FirstOrDefault(l => l.IsInSource);
+        var srcLoc = (declaration ?? method).Locations.FirstOrDefault(l => l.IsInSource);
         return new
         {
             id = method.ToDisplayString(),

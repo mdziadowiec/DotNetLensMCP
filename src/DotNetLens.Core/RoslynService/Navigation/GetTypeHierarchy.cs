@@ -52,25 +52,25 @@ public partial class RoslynService
         var currentBase = typeSymbol.BaseType;
         while (currentBase != null && currentBase.SpecialType != SpecialType.System_Object)
         {
-            baseTypes.Add(FormatTypeInfo(currentBase));
+            baseTypes.Add(await FormatTypeInfoAsync(currentBase));
             currentBase = currentBase.BaseType;
         }
 
         // Get interfaces
-        var interfaces = typeSymbol.AllInterfaces
-            .Select(i => FormatTypeInfo(i))
-            .ToList();
+        var interfaces = new List<object>();
+        foreach (var i in typeSymbol.AllInterfaces)
+            interfaces.Add(await FormatTypeInfoAsync(i));
 
         // Get derived types
         using var cts = CreateTimeoutCts();
-        var derivedTypes = await SymbolFinder.FindDerivedClassesAsync(typeSymbol, _solution!, transitive: false, cancellationToken: cts.Token);
+        var declaration = await ToSourceDefinitionAsync(typeSymbol, cts.Token) as INamedTypeSymbol ?? typeSymbol;
+        var derivedTypes = await SymbolFinder.FindDerivedClassesAsync(declaration, _solution!, transitive: false, cancellationToken: cts.Token);
         var allDerived = derivedTypes.ToList();
         var totalDerived = allDerived.Count;
 
-        var derivedList = allDerived
-            .Take(maxDerivedToReturn)
-            .Select(d => FormatTypeInfo(d))
-            .ToList();
+        var derivedList = new List<object>();
+        foreach (var d in allDerived.Take(maxDerivedToReturn))
+            derivedList.Add(await FormatTypeInfoAsync(d));
 
         return CreateSuccessResponse(
             data: new

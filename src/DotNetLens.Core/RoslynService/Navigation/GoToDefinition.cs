@@ -21,7 +21,7 @@ public partial class RoslynService
         if (symbolError != null)
             return symbolError;
 
-        var definitionLocation = symbol!.Locations.FirstOrDefault(loc => loc.IsInSource);
+        var definitionLocation = (await GetSourceLocationsAsync(symbol!)).FirstOrDefault();
 
         if (definitionLocation == null)
         {
@@ -29,7 +29,7 @@ public partial class RoslynService
                 ErrorCodes.SymbolNotFound,
                 "Symbol definition not in source",
                 hint: "Symbol is defined in metadata (external library). Use get_type_members to explore its API.",
-                context: new { symbolName = symbol.Name, symbolKind = symbol.Kind.ToString(), fullyQualifiedName = symbol.ToDisplayString() }
+                context: new { symbolName = symbol!.Name, symbolKind = symbol.Kind.ToString(), fullyQualifiedName = symbol.ToDisplayString() }
             );
         }
 
@@ -40,7 +40,7 @@ public partial class RoslynService
             {
                 symbol = new
                 {
-                    name = symbol.Name,
+                    name = symbol!.Name,
                     kind = symbol.Kind.ToString(),
                     fullyQualifiedName = symbol.ToDisplayString(),
                     containingType = symbol.ContainingType?.ToDisplayString(),

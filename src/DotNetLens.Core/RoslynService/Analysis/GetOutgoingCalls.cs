@@ -84,7 +84,7 @@ public partial class RoslynService
             if (visited.Contains(key)) continue;
             visited.Add(key);
 
-            var location = calledMethod.Locations.FirstOrDefault(l => l.IsInSource);
+            var location = (await GetSourceLocationsAsync(calledMethod)).FirstOrDefault();
             var lineSpan = location?.GetLineSpan();
 
             calls.Add(new
@@ -93,7 +93,7 @@ public partial class RoslynService
                 shortName = $"{calledMethod.ContainingType?.Name}.{calledMethod.Name}",
                 returnType = calledMethod.ReturnType.ToDisplayString(),
                 isAsync = calledMethod.IsAsync,
-                isExternal = !location?.IsInSource ?? true,
+                isExternal = location == null,
                 location = lineSpan != null ? new
                 {
                     filePath = FormatPath(lineSpan.Value.Path),
@@ -112,7 +112,7 @@ public partial class RoslynService
                 if (visited.Contains(key)) continue;
                 visited.Add(key);
 
-                var location = prop.Locations.FirstOrDefault(l => l.IsInSource);
+                var location = (await GetSourceLocationsAsync(prop)).FirstOrDefault();
                 var lineSpan = location?.GetLineSpan();
 
                 calls.Add(new
@@ -122,7 +122,7 @@ public partial class RoslynService
                     returnType = prop.Type.ToDisplayString(),
                     isAsync = false,
                     isProperty = true,
-                    isExternal = !location?.IsInSource ?? true,
+                    isExternal = location == null,
                     location = lineSpan != null ? new
                     {
                         filePath = FormatPath(lineSpan.Value.Path),

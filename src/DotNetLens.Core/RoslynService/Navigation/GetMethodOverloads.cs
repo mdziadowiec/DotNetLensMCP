@@ -60,12 +60,13 @@ public partial class RoslynService
             .Where(m => m.MethodKind == MethodKind.Ordinary)
             .ToList();
 
-        var overloadList = overloads.Select(m =>
+        var overloadList = new List<object>();
+        foreach (var m in overloads)
         {
-            var location = m.Locations.FirstOrDefault(loc => loc.IsInSource);
+            var location = (await GetSourceLocationsAsync(m)).FirstOrDefault();
             var lineSpan = location?.GetLineSpan();
 
-            return new
+            overloadList.Add(new
             {
                 signature = m.ToDisplayString(),
                 parameters = m.Parameters.Select(p => new
@@ -84,8 +85,8 @@ public partial class RoslynService
                     line = lineSpan.Value.StartLinePosition.Line,
                     column = lineSpan.Value.StartLinePosition.Character
                 } : null
-            };
-        }).ToList();
+            });
+        }
 
         return CreateSuccessResponse(
             data: new

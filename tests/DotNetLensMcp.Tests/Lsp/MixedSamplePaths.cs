@@ -1,7 +1,7 @@
 namespace DotNetLensMcp.Tests.Lsp;
 
 /// <summary>
-/// Absolute paths into the MixedSample fixture solution (one C# and one VB.NET project).
+/// Absolute paths into the MixedSample fixture solution: a C# project that references a VB.NET project.
 /// </summary>
 internal static class MixedSamplePaths
 {
@@ -12,6 +12,9 @@ internal static class MixedSamplePaths
     public static string TestServiceVb { get; } = Path.Combine(Root, "VbNetSample", "TestService.vb");
 
     public static string Class1Cs { get; } = Path.Combine(Root, "CsSample", "Class1.cs");
+
+    /// <summary>The C# file that calls into the VB.NET project.</summary>
+    public static string VbConsumerCs { get; } = Path.Combine(Root, "CsSample", "VbConsumer.cs");
 
     /// <summary>
     /// Copies the solution and its sources, without <c>bin</c> and <c>obj</c>, to a new folder

@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 using System.Collections.Concurrent;
@@ -263,6 +264,37 @@ public partial class RoslynService : IDisposable
             line = lineSpan.StartLinePosition.Line,
             column = lineSpan.StartLinePosition.Character
         };
+    }
+
+    /// <summary>
+    /// Returns the declaration of a symbol in the loaded solution when the compiler sees the symbol only as metadata.
+    /// </summary>
+    /// <remarks>
+    /// Roslyn compiles a project in another language (a VB.NET project referenced from C#, or the reverse)
+    /// as a metadata reference, so the symbols that the referencing code resolves have no source location.
+    /// Use the result for locations and for walking into the declaration. Keep names from the original
+    /// symbol: the declaration renders in its own language's syntax.
+    /// </remarks>
+    /// <returns>
+    /// The source declaration; or <paramref name="symbol"/> itself when it already has a source location
+    /// or is not declared in the solution.
+    /// </returns>
+    private async Task<ISymbol> ToSourceDefinitionAsync(ISymbol symbol, CancellationToken ct = default)
+    {
+        if (_solution == null || symbol.Locations.Any(l => l.IsInSource))
+            return symbol;
+
+        return await SymbolFinder.FindSourceDefinitionAsync(symbol, _solution, ct) ?? symbol;
+    }
+
+    /// <summary>
+    /// Gets the in-source locations of a symbol, also when it is declared in a project of another language.
+    /// </summary>
+    /// <returns>The in-source locations; empty when the symbol is declared outside the solution.</returns>
+    private async Task<IReadOnlyList<Location>> GetSourceLocationsAsync(ISymbol symbol, CancellationToken ct = default)
+    {
+        var declaration = await ToSourceDefinitionAsync(symbol, ct);
+        return declaration.Locations.Where(l => l.IsInSource).ToList();
     }
 
 
@@ -1192,9 +1224,9 @@ public partial class RoslynService : IDisposable
         return (null, debugInfo);
     }
 
-    private Task<object> FormatSymbolInfoAsync(ISymbol symbol)
+    private async Task<object> FormatSymbolInfoAsync(ISymbol symbol)
     {
-        var location = symbol.Locations.FirstOrDefault(loc => loc.IsInSource);
+        var location = (await GetSourceLocationsAsync(symbol)).FirstOrDefault();
         var lineSpan = location?.GetLineSpan();
 
         var result = new Dictionary<string, object?>
@@ -1254,7 +1286,7 @@ public partial class RoslynService : IDisposable
             result["isReadOnly"] = fieldSymbol.IsReadOnly;
         }
 
-        return Task.FromResult<object>(result);
+        return result;
     }
 
     public async Task<object> SemanticQueryAsync(
@@ -1469,9 +1501,9 @@ public partial class RoslynService : IDisposable
         );
     }
 
-    private object FormatTypeInfo(INamedTypeSymbol typeSymbol)
+    private async Task<object> FormatTypeInfoAsync(INamedTypeSymbol typeSymbol)
     {
-        var location = typeSymbol.Locations.FirstOrDefault(loc => loc.IsInSource);
+        var location = (await GetSourceLocationsAsync(typeSymbol)).FirstOrDefault();
         var lineSpan = location?.GetLineSpan();
 
         return new

@@ -457,7 +457,7 @@ dotnet test
 dotnet test --filter "FullyQualifiedName~VbNetTests"
 ```
 
-The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a mixed C#+VB.NET solution).
+The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations.
 
 ## Credits
 

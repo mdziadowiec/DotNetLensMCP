@@ -52,6 +52,10 @@ public partial class RoslynService
             );
         }
 
+        // A symbol declared in a project of the other language is metadata here. Renaming its
+        // declaration also renames the references in this language.
+        symbol = await ToSourceDefinitionAsync(symbol);
+
         // Check if symbol can be renamed (not extern, not from metadata)
         if (symbol.Locations.All(loc => !loc.IsInSource))
         {

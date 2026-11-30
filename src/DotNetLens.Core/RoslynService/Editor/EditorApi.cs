@@ -91,7 +91,7 @@ public partial class RoslynService
         if (symbol == null)
             return [];
 
-        return symbol.Locations.Where(l => l.IsInSource).Select(ToEditorRange).ToList();
+        return (await GetSourceLocationsAsync(symbol, ct)).Select(ToEditorRange).ToList();
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ public partial class RoslynService
             .Where(l => l.Location.IsInSource)
             .Select(l => l.Location);
         if (includeDeclaration)
-            locations = locations.Concat(symbol.Locations.Where(l => l.IsInSource));
+            locations = locations.Concat(await GetSourceLocationsAsync(symbol, linked.Token));
 
         return locations
             .Select(ToEditorRange)

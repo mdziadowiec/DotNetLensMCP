@@ -126,7 +126,7 @@ public partial class RoslynService
                                 if (visited.Contains(key)) continue;
                                 visited.Add(key);
 
-                                var callLoc = calledMethod.Locations.FirstOrDefault(l => l.IsInSource);
+                                var callLoc = (await GetSourceLocationsAsync(calledMethod)).FirstOrDefault();
                                 calls.Add(new
                                 {
                                     method = calledMethod.ToDisplayString(),
@@ -147,7 +147,7 @@ public partial class RoslynService
                                 if (visited.Contains(key)) continue;
                                 visited.Add(key);
 
-                                var propLoc = prop.Locations.FirstOrDefault(l => l.IsInSource);
+                                var propLoc = (await GetSourceLocationsAsync(prop)).FirstOrDefault();
                                 calls.Add(new
                                 {
                                     method = prop.ToDisplayString(),
