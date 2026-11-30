@@ -218,18 +218,18 @@ internal sealed class LspHandlers
     });
 
     [JsonRpcMethod("textDocument/definition", UseSingleObjectParameterDeserialization = true)]
-    public Task<LspLocation[]> Definition(JsonElement @params) => _queue.EnqueueAsync(async () =>
+    public Task<LspLocation[]> Definition(JsonElement @params, CancellationToken cancellationToken) => _queue.EnqueueAsync(async () =>
     {
         if (_state != SolutionState.Loaded)
             return Array.Empty<LspLocation>();
 
         var (path, line, character) = PositionOf(@params);
-        var ranges = await CallDaemonAsync(daemon => daemon.FindDefinitionsAsync(path, line, character));
+        var ranges = await CallDaemonAsync(daemon => daemon.FindDefinitionsAsync(path, line, character, cancellationToken));
         return (ranges ?? []).Select(ToLocation).ToArray();
-    });
+    }, cancellationToken);
 
     [JsonRpcMethod("textDocument/references", UseSingleObjectParameterDeserialization = true)]
-    public Task<LspLocation[]> References(JsonElement @params) => _queue.EnqueueAsync(async () =>
+    public Task<LspLocation[]> References(JsonElement @params, CancellationToken cancellationToken) => _queue.EnqueueAsync(async () =>
     {
         if (_state != SolutionState.Loaded)
             return Array.Empty<LspLocation>();
@@ -238,9 +238,9 @@ internal sealed class LspHandlers
         var includeDeclaration = @params.TryGetProperty("context", out var context)
             && context.TryGetProperty("includeDeclaration", out var flag)
             && flag.ValueKind == JsonValueKind.True;
-        var ranges = await CallDaemonAsync(daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration));
+        var ranges = await CallDaemonAsync(daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration, cancellationToken));
         return (ranges ?? []).Select(ToLocation).ToArray();
-    });
+    }, cancellationToken);
 
     // On the queue. The connection and the load run off the queue, so requests keep being
     // answered (with empty results) meanwhile.

@@ -17,7 +17,13 @@ internal sealed class InProcessToolHost : IToolHost
         _handler = new McpToolCallHandler(service);
     }
 
-    public Task<object> CallToolAsync(string name, ToolArguments arguments) => _handler.HandleAsync(name, arguments);
+    public async Task<object> CallToolAsync(string name, ToolArguments arguments, CancellationToken ct = default)
+    {
+        // Set in this async method, so the value reverts when the call returns.
+        _service.CallCancellation = ct;
+        ct.ThrowIfCancellationRequested();
+        return await _handler.HandleAsync(name, arguments);
+    }
 
     public void Dispose() => _service.Dispose();
 }

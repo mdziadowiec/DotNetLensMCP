@@ -509,7 +509,7 @@ public class DaemonToolHostTests
 
         public int InitialLoadWaits { get; private set; }
 
-        public Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson)
+        public Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson, CancellationToken cancellationToken = default)
         {
             ToolCalls.Add(name);
             if (!loseConnectionOnCall)
@@ -534,13 +534,14 @@ public class DaemonToolHostTests
 
         public Task<bool> RestoreDocumentFromDiskAsync(string filePath) => Task.FromResult(false);
 
-        public Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath) =>
+        public Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<EditorDiagnostic>>([]);
 
-        public Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character) =>
+        public Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
-        public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration) =>
+        public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
+            string filePath, int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
         public void Dispose() => _disconnected.TrySetResult();

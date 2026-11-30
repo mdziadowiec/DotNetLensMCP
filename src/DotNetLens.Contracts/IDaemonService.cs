@@ -6,6 +6,9 @@ namespace DotNetLensMcp;
 /// <remarks>
 /// Tool calls are generic: the daemon runs the same tool handler as an in-process server. The typed
 /// members cover only what the editor front-end needs. Lines and characters are 0-based.
+/// Tool calls and the editor reads take a <see cref="CancellationToken"/>, so a client that gives up
+/// frees the daemon's queue. The calls that change editor buffers or reload do not, because later
+/// calls depend on them having run.
 /// </remarks>
 public interface IDaemonService
 {
@@ -33,7 +36,11 @@ public interface IDaemonService
     /// </summary>
     /// <param name="name">The tool name, for example <c>roslyn_find_references</c>.</param>
     /// <param name="argumentsJson">The tool arguments as a JSON object, or <c>null</c> for none.</param>
-    Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson);
+    /// <param name="cancellationToken">
+    /// Cancels the call. A call that has not started on the daemon is skipped; a running one stops at
+    /// its next cancellation check, so work it has already done stays done.
+    /// </param>
+    Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Replaces the text of an open document with an unsaved editor buffer.
@@ -50,17 +57,30 @@ public interface IDaemonService
     /// <summary>
     /// Returns the compiler diagnostics of one document.
     /// </summary>
-    Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath);
+    /// <param name="cancellationToken">
+    /// Cancels the call. A call that has not started on the daemon is skipped; a running one stops at
+    /// its next cancellation check, so work it has already done stays done.
+    /// </param>
+    Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns the declaration ranges of the symbol at a position.
     /// </summary>
-    Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character);
+    /// <param name="cancellationToken">
+    /// Cancels the call. A call that has not started on the daemon is skipped; a running one stops at
+    /// its next cancellation check, so work it has already done stays done.
+    /// </param>
+    Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns the reference ranges of the symbol at a position.
     /// </summary>
-    Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration);
+    /// <param name="cancellationToken">
+    /// Cancels the call. A call that has not started on the daemon is skipped; a running one stops at
+    /// its next cancellation check, so work it has already done stays done.
+    /// </param>
+    Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
+        string filePath, int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

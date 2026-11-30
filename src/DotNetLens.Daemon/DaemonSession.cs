@@ -24,6 +24,9 @@ internal sealed class DaemonSession : IDaemonService, IDisposable
         Id = id;
         _rpc = DaemonConnection.CreateRpc(pipe);
         _rpc.SynchronizationContext = new Microsoft.VisualStudio.Threading.NonConcurrentSynchronizationContext(sticky: false);
+
+        // A client that disconnects gives up its calls, so they leave the queue instead of holding it.
+        _rpc.CancelLocallyInvokedMethodsWhenConnectionIsClosed = true;
         _rpc.AddLocalRpcTarget<IDaemonService>(this, null);
     }
 
@@ -74,8 +77,8 @@ internal sealed class DaemonSession : IDaemonService, IDisposable
 
     public Task<string> ReloadAsync() => _host.ReloadAsync(this);
 
-    public Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson) =>
-        _host.CallToolAsync(this, name, argumentsJson);
+    public Task<ToolCallResult> CallToolAsync(string name, string? argumentsJson, CancellationToken cancellationToken = default) =>
+        _host.CallToolAsync(this, name, argumentsJson, cancellationToken);
 
     public Task<bool> SetDocumentTextAsync(string filePath, string text) =>
         _host.SetDocumentTextAsync(this, filePath, text);
@@ -83,12 +86,14 @@ internal sealed class DaemonSession : IDaemonService, IDisposable
     public Task<bool> RestoreDocumentFromDiskAsync(string filePath) =>
         _host.RestoreDocumentFromDiskAsync(this, filePath);
 
-    public Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath) =>
-        _host.GetDocumentDiagnosticsAsync(this, filePath);
+    public Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(string filePath, CancellationToken cancellationToken = default) =>
+        _host.GetDocumentDiagnosticsAsync(this, filePath, cancellationToken);
 
-    public Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(string filePath, int line, int character) =>
-        _host.FindDefinitionsAsync(this, filePath, line, character);
+    public Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(
+        string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+        _host.FindDefinitionsAsync(this, filePath, line, character, cancellationToken);
 
-    public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(string filePath, int line, int character, bool includeDeclaration) =>
-        _host.FindReferenceRangesAsync(this, filePath, line, character, includeDeclaration);
+    public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
+        string filePath, int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default) =>
+        _host.FindReferenceRangesAsync(this, filePath, line, character, includeDeclaration, cancellationToken);
 }

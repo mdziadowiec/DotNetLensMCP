@@ -20,23 +20,46 @@ internal sealed class RequestQueue
             return true;
         });
 
-    public Task<T> EnqueueAsync<T>(Func<Task<T>> work)
+    /// <summary>
+    /// Adds <paramref name="work"/> to the end of the queue.
+    /// </summary>
+    /// <param name="work">The work item; it runs after every item enqueued before it has finished.</param>
+    /// <param name="ct">
+    /// Cancels the item. The returned task is canceled at once. An item that has not started is
+    /// skipped; a running item keeps the queue until it returns, so it should watch the same token.
+    /// </param>
+    /// <returns>The result of <paramref name="work"/>.</returns>
+    public Task<T> EnqueueAsync<T>(Func<Task<T>> work, CancellationToken ct = default)
     {
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = ct.Register(() => completion.TrySetCanceled(ct));
         var accepted = _items.Writer.TryWrite(async () =>
         {
             try
             {
-                completion.TrySetResult(await work());
+                if (!ct.IsCancellationRequested)
+                    completion.TrySetResult(await work());
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                completion.TrySetCanceled(ct);
             }
             catch (Exception ex)
             {
                 completion.TrySetException(ex);
             }
+            finally
+            {
+                registration.Dispose();
+            }
         });
 
         if (!accepted)
+        {
+            registration.Dispose();
             completion.TrySetCanceled();
+        }
+
         return completion.Task;
     }
 

@@ -141,10 +141,10 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     internal Task<string> ReloadAsync(DaemonSession origin) =>
         RunOnQueueAsync(async () => ToLoadResponse(await ReloadOnQueueAsync()), origin);
 
-    internal Task<ToolCallResult> CallToolAsync(DaemonSession origin, string name, string? argumentsJson)
+    internal Task<ToolCallResult> CallToolAsync(DaemonSession origin, string name, string? argumentsJson, CancellationToken ct)
     {
         if (name != LoadTool)
-            return RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson), origin);
+            return RunOnQueueAsync(() => InvokeToolAsync(name, argumentsJson, ct), origin, ct);
 
         // One daemon serves one solution. Loading it again is a reload through LoadAsync, which also
         // clears the overlays and updates the state; loading another would repoint every client.
@@ -169,20 +169,21 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     internal Task<bool> RestoreDocumentFromDiskAsync(DaemonSession origin, string filePath) =>
         _state == DaemonLoadState.Loaded ? RunOnQueueAsync(() => RestoreFromDiskAsync(filePath), origin) : Task.FromResult(false);
 
-    internal Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(DaemonSession origin, string filePath) =>
+    internal Task<IReadOnlyList<EditorDiagnostic>> GetDocumentDiagnosticsAsync(DaemonSession origin, string filePath, CancellationToken ct) =>
         _state == DaemonLoadState.Loaded
-            ? RunOnQueueAsync(() => _service.GetDocumentDiagnosticsAsync(filePath), origin)
+            ? RunOnQueueAsync(() => _service.GetDocumentDiagnosticsAsync(filePath, ct), origin, ct)
             : Task.FromResult<IReadOnlyList<EditorDiagnostic>>([]);
 
-    internal Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(DaemonSession origin, string filePath, int line, int character) =>
+    internal Task<IReadOnlyList<EditorRange>> FindDefinitionsAsync(
+        DaemonSession origin, string filePath, int line, int character, CancellationToken ct) =>
         _state == DaemonLoadState.Loaded
-            ? RunOnQueueAsync(() => _service.FindDefinitionsAsync(filePath, line, character), origin)
+            ? RunOnQueueAsync(() => _service.FindDefinitionsAsync(filePath, line, character, ct), origin, ct)
             : Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
     internal Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
-        DaemonSession origin, string filePath, int line, int character, bool includeDeclaration) =>
+        DaemonSession origin, string filePath, int line, int character, bool includeDeclaration, CancellationToken ct) =>
         _state == DaemonLoadState.Loaded
-            ? RunOnQueueAsync(() => _service.FindReferenceRangesAsync(filePath, line, character, includeDeclaration), origin)
+            ? RunOnQueueAsync(() => _service.FindReferenceRangesAsync(filePath, line, character, includeDeclaration, ct), origin, ct)
             : Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
     // A failed load reaches the client as a RemoteInvocationException with the original message;
@@ -447,9 +448,13 @@ public sealed class LocalDaemonHost : IAsyncDisposable
     /// <remarks>
     /// The client that made the change gets its answer instead. Told too, it could not match the
     /// notification to its own call, because the two can arrive in either order.
+    /// <paramref name="ct"/> skips work that has not started and becomes the service's
+    /// <see cref="RoslynService.CallCancellation"/> while the work runs.
     /// </remarks>
-    private Task<T> RunOnQueueAsync<T>(Func<Task<T>> work, DaemonSession? origin = null) => _queue.EnqueueAsync(async () =>
+    private Task<T> RunOnQueueAsync<T>(Func<Task<T>> work, DaemonSession? origin = null, CancellationToken ct = default) => _queue.EnqueueAsync(async () =>
     {
+        // Set here, on the queue's flow: a value set before EnqueueAsync would not reach the work.
+        _service.CallCancellation = ct;
         var before = _service.CurrentSolution;
         try
         {
@@ -460,7 +465,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
             if (!ReferenceEquals(before, _service.CurrentSolution))
                 BroadcastWorkspaceChanged(origin);
         }
-    });
+    }, ct);
 
     private void BroadcastWorkspaceChanged(DaemonSession? origin)
     {
@@ -511,7 +516,7 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         return result;
     }
 
-    private async Task<ToolCallResult> InvokeToolAsync(string name, string? argumentsJson)
+    private async Task<ToolCallResult> InvokeToolAsync(string name, string? argumentsJson, CancellationToken ct = default)
     {
         try
         {
@@ -526,6 +531,11 @@ public sealed class LocalDaemonHost : IAsyncDisposable
         catch (ToolArgumentException ex)
         {
             return new ToolCallResult(null, ToolFailure.InvalidArguments, ex.Message);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The client gave up; the queue reports the call as canceled, not as timed out.
+            throw;
         }
         catch (OperationCanceledException ex)
         {

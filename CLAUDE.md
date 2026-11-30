@@ -31,7 +31,7 @@
 | `DotNetLens.Core/`                   | Library project: Roslyn workspace and all analysis code. No MCP types |
 | `DotNetLens.Mcp/`                    | Exe project: MCP front-end. Assembly/package/tool name stay `DotNetLensMcp` / `dotnetlens` |
 | `DotNetLens.Contracts/`              | Library project: front-end/daemon contract (`IDaemonService`, `IDaemonEvents`, DTOs, `ContractVersion`), `PipeNames`, `DaemonConnector` (connect-or-start), `DaemonLauncher` (detached spawn), `DaemonPaths`. No Roslyn reference |
-| `DotNetLens.Daemon/`                 | Exe project: shared daemon, assembly `DotNetLensDaemon`. One Roslyn workspace per solution served over a named pipe; one FIFO `RequestQueue`; per-connection overlays (`OverlayTracker`); accept-failure backoff (`AcceptBackoff`); log at `%TEMP%/dotnet-lens-daemon/<pipe>.log`, moved to `.log.old` at start above 5 MB. Not packable on its own; ships inside the `DotNetLensMcp` package |
+| `DotNetLens.Daemon/`                 | Exe project: shared daemon, assembly `DotNetLensDaemon`. One Roslyn workspace per solution served over a named pipe; one FIFO `RequestQueue` (a canceled call that has not started is skipped; a disconnecting client cancels its calls); per-connection overlays (`OverlayTracker`); accept-failure backoff (`AcceptBackoff`); log at `%TEMP%/dotnet-lens-daemon/<pipe>.log`, moved to `.log.old` at start above 5 MB. Not packable on its own; ships inside the `DotNetLensMcp` package |
 | `DotNetLens.Lsp/`                    | Exe project (experimental): LSP stdio front-end on the shared daemon; its code uses only Contracts (no Roslyn); assembly `DotNetLensLsp`; not packed or published, not counted in the 74 tools |
 | `DotNetLens.Core/RoslynService.cs`   | Workspace core, language helpers, compilation cache, source-generator handling |
 | `DotNetLens.Core/RoslynService/Language/`        | C#/VB strategy-pattern implementations; language-specific helpers   |
@@ -85,7 +85,7 @@ What typically needs updating:
 | Tool routing         | `DotNetLens.Core/Tools/McpToolCallHandler.cs` | Maps tool name and arguments to `RoslynService`; same code in-process and in the daemon |
 | LSP front-end        | `DotNetLens.Lsp/LspHandlers.cs`               | LSP document sync, publishDiagnostics, definition, references; one request queue; calls the daemon; resends open buffers on `documentsReset` |
 | Front-end/daemon contract | `DotNetLens.Contracts/IDaemonService.cs`, `DaemonConnector.cs` | Typed pipe contract (generic tool call + editor calls); connect-or-start one daemon per pipe name |
-| Shared daemon        | `DotNetLens.Daemon/LocalDaemonHost.cs`, `DaemonSession.cs` | Pipe server, one FIFO queue for all clients, per-connection overlays, idle exit, `workspaceChanged` / `documentsReset` notifications |
+| Shared daemon        | `DotNetLens.Daemon/LocalDaemonHost.cs`, `DaemonSession.cs` | Pipe server, one FIFO queue for all clients, call cancellation (`RoslynService.CallCancellation`), per-connection overlays, idle exit, `workspaceChanged` / `documentsReset` notifications |
 | Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
 | Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.csproj`, file watcher, incremental sync               |
 

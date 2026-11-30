@@ -85,15 +85,16 @@ internal sealed class DaemonToolHost : IToolHost
     internal async Task<DaemonInfo?> GetDaemonInfoAsync() =>
         _daemon is { } daemon ? await daemon.Service.GetInfoAsync() : null;
 
-    public async Task<object> CallToolAsync(string name, ToolArguments arguments)
+    public async Task<object> CallToolAsync(string name, ToolArguments arguments, CancellationToken ct = default)
     {
+        // A load is not canceled: it decides which daemon later calls go to.
         if (name == LoadTool)
             return await LoadAsync(arguments);
 
         if (_daemon is null)
-            return await InProcess.CallToolAsync(name, arguments);
+            return await InProcess.CallToolAsync(name, arguments, ct);
 
-        return await CallDaemonAsync(name, ResolvePathArguments(arguments.ToJsonString(), Environment.CurrentDirectory));
+        return await CallDaemonAsync(name, ResolvePathArguments(arguments.ToJsonString(), Environment.CurrentDirectory), ct);
     }
 
     /// <summary>
@@ -245,7 +246,7 @@ internal sealed class DaemonToolHost : IToolHost
         }
     }
 
-    private async Task<object> CallDaemonAsync(string name, string? argumentsJson)
+    private async Task<object> CallDaemonAsync(string name, string? argumentsJson, CancellationToken ct)
     {
         var daemon = _daemon!;
         if (daemon.Disconnected.IsCompleted)
@@ -258,7 +259,7 @@ internal sealed class DaemonToolHost : IToolHost
         ToolCallResult? result;
         try
         {
-            result = await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson));
+            result = await InvokeAsync(() => daemon.Service.CallToolAsync(name, argumentsJson, ct));
         }
         catch (Exception ex) when (IsConnectionLoss(ex))
         {

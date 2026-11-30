@@ -84,10 +84,32 @@ public partial class RoslynService : IDisposable
     }
 
     /// <summary>
-    /// Creates a <see cref="CancellationTokenSource"/> that cancels after <see cref="_timeoutSeconds"/>.
+    /// Gets or sets the token that cancels the tool call running in the current async flow.
+    /// </summary>
+    /// <remarks>
+    /// The host sets it before it runs a tool, so a client that gives up stops the call's timed
+    /// operations (reference searches and the like) without every tool taking a token. Set it inside
+    /// the async method that runs the tool: the value then reverts when that method returns.
+    /// </remarks>
+    public CancellationToken CallCancellation
+    {
+        get => _callCancellation.Value;
+        set => _callCancellation.Value = value;
+    }
+
+    private readonly AsyncLocal<CancellationToken> _callCancellation = new();
+
+    /// <summary>
+    /// Creates a <see cref="CancellationTokenSource"/> that cancels after <see cref="_timeoutSeconds"/>,
+    /// or earlier when <see cref="CallCancellation"/> is canceled.
     /// Use one per top-level tool invocation to bound the whole operation.
     /// </summary>
-    private CancellationTokenSource CreateTimeoutCts() => new(TimeSpan.FromSeconds(_timeoutSeconds));
+    private CancellationTokenSource CreateTimeoutCts()
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_callCancellation.Value);
+        cts.CancelAfter(TimeSpan.FromSeconds(_timeoutSeconds));
+        return cts;
+    }
 
     /// <inheritdoc/>
     public void Dispose()

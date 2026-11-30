@@ -120,6 +120,14 @@ From version 1.1.0, the Roslyn workspace runs in a separate process, `DotNetLens
 
 The daemon inherits the environment of the front-end that started it. Front-ends that connect later do not change it. Give every front-end of a solution the same `ROSLYN_TIMEOUT_SECONDS`, `ROSLYN_MAX_DIAGNOSTICS`, `ROSLYN_ENABLE_SEMANTIC_CACHE` and `DOTNETLENS_ABSOLUTE_PATHS`. For example, if two sessions set different values of `ROSLYN_TIMEOUT_SECONDS`, the daemon enforces the value of the session that started it, and the `TIMEOUT` error in the other session names its own value.
 
+### One queue for every client
+
+The daemon runs the calls of all its clients one at a time, in arrival order, so a call waits for the calls ahead of it. A slow call, such as `roslyn_find_unused_code` on a large solution, also delays the calls of other sessions.
+
+- When a client disconnects, for example because its session closed, the daemon skips that client's calls that have not started. Its running call stops at its next cancellation check. Reference searches and the other operations that `ROSLYN_TIMEOUT_SECONDS` bounds make that check; other tools run to the end.
+- The LSP front-end passes the editor's `$/cancelRequest` for definition and references on to the daemon.
+- The MCP server does not act on `notifications/cancelled` yet: it reads the next message only after the current call returns.
+
 ### Log
 
 The daemon never writes to stdout. It logs its start, solution loads, client connects and disconnects, the idle exit and errors to `%TEMP%/dotnet-lens-daemon/<pipe>.log`, where `<pipe>` is the pipe name. When a daemon starts and the log is larger than 5 MB, the daemon renames it to `<pipe>.log.old`, which replaces any earlier one, and starts a new log.
