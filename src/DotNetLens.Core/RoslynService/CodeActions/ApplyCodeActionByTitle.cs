@@ -126,7 +126,8 @@ public partial class RoslynService
 
                 var oldText = await oldDoc.GetTextAsync();
                 var newText = await newDoc.GetTextAsync();
-                var changes = newText.GetTextChanges(oldText).ToList();
+                // Diff the documents: the new text is not derived from the old one, so diffing the texts gives one change for the whole file.
+                var changes = (await newDoc.GetTextChangesAsync(oldDoc)).ToList();
 
                 changedDocuments.Add(new
                 {

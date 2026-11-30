@@ -186,9 +186,11 @@ public class CrossLanguageTests : IAsyncLifetime
             MixedSamplePaths.VbConsumerCs, line, column, newName: "DoWork2", preview: true, verbosity: "full"));
 
         // Roslyn cascades a method rename to the interface member it implements, as Visual Studio does.
+        // Apply the reported edits to each file, so the check covers their positions as well as their text.
+        var folder = Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!;
         var newTextByFile = ((JArray)data["changes"]!).ToDictionary(
             c => Path.GetFileName(c["filePath"]!.Value<string>()!),
-            c => string.Concat(((JArray)c["changes"]!).Select(t => t["newText"]!.Value<string>())));
+            c => ApplyEdits(Path.GetFullPath(c["filePath"]!.Value<string>()!, folder), (JArray)c["changes"]!));
         newTextByFile.Keys.Should().BeEquivalentTo("VbConsumer.cs", "TestService.vb", "ITestInterface.vb");
         newTextByFile["VbConsumer.cs"].Should().Contain("service.DoWork2();");
         newTextByFile["TestService.vb"].Should().Contain("Public Sub DoWork2() Implements ITestInterface.DoWork2");
@@ -226,6 +228,22 @@ public class CrossLanguageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RenameSymbol_Preview_ReportsTheEditNotTheWholeFile()
+    {
+        var lines = await File.ReadAllLinesAsync(MixedSamplePaths.Class1Cs);
+        var line = Array.FindIndex(lines, l => l.Contains("Greet(", StringComparison.Ordinal));
+
+        var data = Data(await _service.RenameSymbolAsync(
+            MixedSamplePaths.Class1Cs, line, lines[line].IndexOf("Greet", StringComparison.Ordinal),
+            newName: "Greet2", preview: true, verbosity: "full"));
+
+        var edit = ((JArray)((JArray)data["changes"]!).Single()["changes"]!).Single();
+        edit["startLine"]!.Value<int>().Should().Be(line);
+        edit["endLine"]!.Value<int>().Should().Be(line, "only the identifier changes, not the whole file");
+        (edit["oldText"]!.Value<string>() + "|" + edit["newText"]!.Value<string>()).Length.Should().BeLessThan(20);
+    }
+
+    [Fact]
     public async Task RenameSymbol_LibrarySymbol_StillRefused()
     {
         var line = VbLine("Console.WriteLine(_value)");
@@ -250,6 +268,17 @@ public class CrossLanguageTests : IAsyncLifetime
         var symbol = ((JArray)data["results"]!).Single(s => s["name"]!.Value<string>() == query);
         symbol["fullyQualifiedName"]!.Value<string>().Should().Be(expected,
             "a VB.NET member reads as a qualified name too, not as its declaration ('Private Function ...')");
+    }
+
+    private static string ApplyEdits(string filePath, JArray edits)
+    {
+        var text = Microsoft.CodeAnalysis.Text.SourceText.From(File.ReadAllText(filePath));
+        var changes = edits.Select(e => new Microsoft.CodeAnalysis.Text.TextChange(
+            Microsoft.CodeAnalysis.Text.TextSpan.FromBounds(
+                text.Lines.GetPosition(new(e["startLine"]!.Value<int>(), e["startColumn"]!.Value<int>())),
+                text.Lines.GetPosition(new(e["endLine"]!.Value<int>(), e["endColumn"]!.Value<int>()))),
+            e["newText"]!.Value<string>()!));
+        return text.WithChanges(changes).ToString();
     }
 
     private (int Line, int Column) CsPosition(string lineText, string name)
