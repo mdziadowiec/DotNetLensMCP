@@ -12,9 +12,9 @@ public partial class RoslynService
 
         var violations = new List<object>();
 
-        var projects = projectFilter != null
-            ? _solution!.Projects.Where(p => p.Name.Equals(projectFilter, StringComparison.OrdinalIgnoreCase))
-            : _solution!.Projects;
+        var (projects, projectsError) = ResolveProjects(projectFilter);
+        if (projects == null)
+            return projectsError!;
 
         foreach (var project in projects)
         {

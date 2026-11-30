@@ -13,9 +13,9 @@ public partial class RoslynService
         var usages = new List<object>();
         var seen = new HashSet<string>();
 
-        var projects = projectFilter != null
-            ? _solution!.Projects.Where(p => p.Name.Equals(projectFilter, StringComparison.OrdinalIgnoreCase))
-            : _solution!.Projects;
+        var (projects, projectsError) = ResolveProjects(projectFilter);
+        if (projects == null)
+            return projectsError!;
 
         foreach (var project in projects)
         {

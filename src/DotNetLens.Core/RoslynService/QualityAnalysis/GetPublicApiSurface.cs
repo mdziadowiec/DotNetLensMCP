@@ -10,9 +10,9 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var targetProjects = projectFilter != null
-            ? _solution!.Projects.Where(p => p.Name.Equals(projectFilter, StringComparison.OrdinalIgnoreCase))
-            : _solution!.Projects;
+        var (targetProjects, targetProjectsError) = ResolveProjects(projectFilter);
+        if (targetProjects == null)
+            return targetProjectsError!;
 
         var projectResults = new List<object>();
         var totalTypeCount = 0;

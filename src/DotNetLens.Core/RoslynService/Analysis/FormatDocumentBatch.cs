@@ -11,9 +11,9 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var projectsToProcess = string.IsNullOrEmpty(projectName)
-            ? _solution!.Projects
-            : _solution!.Projects.Where(p => p.Name == projectName);
+        var (projectsToProcess, projectsToProcessError) = ResolveProjects(projectName);
+        if (projectsToProcess == null)
+            return projectsToProcessError!;
 
         var processedFiles = new List<object>();
         var totalFiles = 0;

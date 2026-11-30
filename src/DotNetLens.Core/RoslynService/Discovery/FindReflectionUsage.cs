@@ -17,9 +17,9 @@ public partial class RoslynService
             "MakeGenericType", "MakeGenericMethod"
         };
 
-        var projects = projectName != null
-            ? _solution!.Projects.Where(p => p.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase))
-            : _solution!.Projects;
+        var (projects, projectsError) = ResolveProjects(projectName);
+        if (projects == null)
+            return projectsError!;
 
         foreach (var project in projects)
         {

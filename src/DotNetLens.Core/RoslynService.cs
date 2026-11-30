@@ -394,6 +394,58 @@ public partial class RoslynService : IDisposable
             context: new { typeName, methodName, overloads = DescribeOverloads(overloads) }));
     }
 
+    /// <summary>
+    /// Finds the projects that a tool's project argument refers to.
+    /// </summary>
+    /// <remarks>
+    /// A project that targets several frameworks is loaded once per target, named <c>Name(net8.0)</c>
+    /// and so on. Its plain name matches every target; the name with a framework matches that one.
+    /// The argument can also be the path of the project file, absolute or relative to the solution.
+    /// </remarks>
+    /// <param name="nameOrPath">The tool's argument; <see langword="null"/> or empty means every project.</param>
+    /// <returns>The projects, or a <c>PROJECT_NOT_FOUND</c> error that lists the project names.</returns>
+    private (IReadOnlyList<Project>? Projects, object? Error) ResolveProjects(string? nameOrPath)
+    {
+        EnsureSolutionLoaded();
+        var all = _solution!.Projects.ToList();
+        if (string.IsNullOrWhiteSpace(nameOrPath))
+            return (all, null);
+
+        var value = nameOrPath.Trim();
+        var matches = all.Where(p => p.Name.Equals(value, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+            matches = all.Where(p => ProjectBaseName(p.Name).Equals(value, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+        {
+            var fullPath = Path.GetFullPath(value, Path.GetDirectoryName(_solution.FilePath) ?? Directory.GetCurrentDirectory());
+            matches = all.Where(p => p.FilePath != null
+                && string.Equals(Path.GetFullPath(p.FilePath), fullPath, PathComparison)).ToList();
+        }
+
+        if (matches.Count > 0)
+            return (matches, null);
+
+        return (null, CreateErrorResponse(
+            ErrorCodes.ProjectNotFound,
+            $"Project '{value}' not found in the solution",
+            hint: "Pass a project name from availableProjects, or the path of the project file.",
+            context: new
+            {
+                project = value,
+                availableProjects = all.Select(p => ProjectBaseName(p.Name))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .Take(100)
+            }));
+    }
+
+    /// <summary>The project name without the <c>(net8.0)</c> suffix of a multi-target project.</summary>
+    private static string ProjectBaseName(string projectName)
+    {
+        var open = projectName.LastIndexOf('(');
+        return open > 0 && projectName.EndsWith(')') ? projectName[..open] : projectName;
+    }
+
     private IEnumerable<object> DescribeOverloads(IReadOnlyList<IMethodSymbol> overloads) =>
         overloads.Select((method, index) => new
         {

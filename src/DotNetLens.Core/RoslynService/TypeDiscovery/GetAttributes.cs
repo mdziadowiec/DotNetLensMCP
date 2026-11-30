@@ -33,9 +33,10 @@ public partial class RoslynService
         {
             if (scope.StartsWith("project:", StringComparison.OrdinalIgnoreCase))
             {
-                var projectName = scope.Substring("project:".Length);
-                projectsToSearch = projectsToSearch.Where(p =>
-                    p.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
+                var (scopeProjects, projectError) = ResolveProjects(scope.Substring("project:".Length));
+                if (scopeProjects == null)
+                    return projectError!;
+                projectsToSearch = scopeProjects;
             }
             // file: scope handled below
         }

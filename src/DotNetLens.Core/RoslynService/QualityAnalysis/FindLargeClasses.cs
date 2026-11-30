@@ -11,9 +11,9 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var projects = projectFilter != null
-            ? _solution!.Projects.Where(p => p.Name.Equals(projectFilter, StringComparison.OrdinalIgnoreCase))
-            : _solution!.Projects;
+        var (projects, projectsError) = ResolveProjects(projectFilter);
+        if (projects == null)
+            return projectsError!;
 
         var typed = new List<(INamedTypeSymbol type, int memberCount, int lineCount)>();
 

@@ -18,9 +18,9 @@ public partial class RoslynService
         var unusedSymbols = new List<object>();
         var maxResultsToReturn = maxResults ?? 50; // Default to 50 to prevent huge outputs
 
-        var projectsToAnalyze = string.IsNullOrEmpty(projectName)
-            ? _solution!.Projects
-            : _solution!.Projects.Where(p => p.Name == projectName);
+        var (projectsToAnalyze, projectsToAnalyzeError) = ResolveProjects(projectName);
+        if (projectsToAnalyze == null)
+            return projectsToAnalyzeError!;
 
         // Track counts by kind for summary
         var countByKind = new Dictionary<string, int>();

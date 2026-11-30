@@ -189,8 +189,8 @@ FILTERS: All specified filters are combined with AND logic. Omit a filter to ski
                     properties = new
                     {
                         filePath = new { type = "string", description = "Optional: path to specific file, omit for all files" },
-                        projectPath = new { type = "string", description = "Optional: path to specific project" },
-                        severity = new { type = "string", description = "Optional: filter by severity (Error, Warning, Info)" },
+                        projectPath = new { type = "string", description = "Optional: project name or project file path. The plain name of a multi-target project covers all its targets; Name(net8.0) covers one" },
+                        severity = new { type = "string", description = "Optional: filter by severity (Error, Warning, Info, Hidden)" },
                         includeHidden = new { type = "boolean", description = "Include hidden diagnostics (default: false)" }
                     }
                 }

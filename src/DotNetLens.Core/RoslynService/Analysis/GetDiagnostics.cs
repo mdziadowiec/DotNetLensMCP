@@ -11,11 +11,25 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var allDiagnostics = new List<Diagnostic>();
+        DiagnosticSeverity? severityFilter = null;
+        if (!string.IsNullOrEmpty(severity))
+        {
+            if (!Enum.TryParse<DiagnosticSeverity>(severity, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+            {
+                return CreateErrorResponse(
+                    ErrorCodes.InvalidParameter,
+                    $"Unknown severity '{severity}'",
+                    hint: "Use Error, Warning, Info or Hidden.",
+                    context: new { severity });
+            }
+            severityFilter = parsed;
+        }
+
+        // Each diagnostic with the project it was reported in.
+        var found = new List<(Diagnostic Diagnostic, Project Project)>();
 
         if (!string.IsNullOrEmpty(filePath))
         {
-            // Get diagnostics for specific file
             Document document;
             try
             {
@@ -30,66 +44,68 @@ public partial class RoslynService
                     context: new { filePath }
                 );
             }
-            var semanticModel = await document.GetSemanticModelAsync();
-            if (semanticModel != null)
+
+            // A file can belong to several projects, such as each target of a multi-target project,
+            // and compile differently in each of them.
+            foreach (var documentId in _solution!.GetDocumentIdsWithFilePath(document.FilePath))
             {
-                allDiagnostics.AddRange(semanticModel.GetDiagnostics());
-            }
-        }
-        else if (!string.IsNullOrEmpty(projectPath))
-        {
-            // Get diagnostics for specific project
-            var project = _solution!.Projects.FirstOrDefault(p => p.FilePath == projectPath);
-            if (project != null)
-            {
-                var compilation = await GetProjectCompilationAsync(project);
-                if (compilation != null)
-                {
-                    allDiagnostics.AddRange(compilation.GetDiagnostics());
-                }
+                var projectDocument = _solution.GetDocument(documentId);
+                var semanticModel = projectDocument == null ? null : await projectDocument.GetSemanticModelAsync();
+                if (semanticModel != null)
+                    found.AddRange(semanticModel.GetDiagnostics().Select(d => (d, projectDocument!.Project)));
             }
         }
         else
         {
-            // Get diagnostics for entire solution
-            foreach (var project in _solution!.Projects)
+            var (projects, projectError) = ResolveProjects(projectPath);
+            if (projects == null)
+                return projectError!;
+
+            foreach (var project in projects)
             {
                 var compilation = await GetProjectCompilationAsync(project);
                 if (compilation != null)
-                {
-                    allDiagnostics.AddRange(compilation.GetDiagnostics());
-                }
+                    found.AddRange(compilation.GetDiagnostics().Select(d => (d, project)));
             }
         }
 
-        // Filter by severity
-        if (!string.IsNullOrEmpty(severity))
-        {
-            var severityEnum = Enum.Parse<DiagnosticSeverity>(severity, ignoreCase: true);
-            allDiagnostics = allDiagnostics.Where(d => d.Severity == severityEnum).ToList();
-        }
-
-        // Filter hidden
-        if (!includeHidden)
-        {
-            allDiagnostics = allDiagnostics.Where(d => d.Severity != DiagnosticSeverity.Hidden).ToList();
-        }
+        // A file compiled for several targets reports the same diagnostic once per target: keep one,
+        // and name the targets of a multi-target project it came from.
+        var allDiagnostics = found
+            .Where(f => severityFilter == null || f.Diagnostic.Severity == severityFilter)
+            .Where(f => includeHidden || f.Diagnostic.Severity != DiagnosticSeverity.Hidden)
+            .GroupBy(f => (
+                f.Diagnostic.Id,
+                Path: f.Diagnostic.Location.SourceTree?.FilePath ?? "",
+                f.Diagnostic.Location.SourceSpan,
+                Message: f.Diagnostic.GetMessage()))
+            .Select(group => (
+                Diagnostic: group.First().Diagnostic,
+                TargetFrameworks: group.Any(f => ProjectBaseName(f.Project.Name) != f.Project.Name)
+                    ? group.Select(f => TargetFrameworkOf(f.Project.Name, f.Project.OutputFilePath))
+                        .OfType<string>()
+                        .Distinct()
+                        .Order(StringComparer.Ordinal)
+                        .ToList()
+                    : null))
+            .ToList();
 
         // Count before the limit, and sort so the limit keeps the most severe diagnostics and the
         // same ones on every call: compilations do not report diagnostics in a fixed order.
         var totalCount = allDiagnostics.Count;
-        var errorCount = allDiagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
-        var warningCount = allDiagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+        var errorCount = allDiagnostics.Count(d => d.Diagnostic.Severity == DiagnosticSeverity.Error);
+        var warningCount = allDiagnostics.Count(d => d.Diagnostic.Severity == DiagnosticSeverity.Warning);
         var returned = allDiagnostics
-            .OrderByDescending(d => d.Severity)
-            .ThenBy(d => d.Location.SourceTree?.FilePath ?? "", StringComparer.OrdinalIgnoreCase)
-            .ThenBy(d => d.Location.SourceSpan.Start)
-            .ThenBy(d => d.Id, StringComparer.Ordinal)
-            .ThenBy(d => d.GetMessage(), StringComparer.Ordinal)
+            .OrderByDescending(d => d.Diagnostic.Severity)
+            .ThenBy(d => d.Diagnostic.Location.SourceTree?.FilePath ?? "", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.Diagnostic.Location.SourceSpan.Start)
+            .ThenBy(d => d.Diagnostic.Id, StringComparer.Ordinal)
+            .ThenBy(d => d.Diagnostic.GetMessage(), StringComparer.Ordinal)
             .Take(_maxDiagnostics);
 
-        var diagnosticList = returned.Select(d =>
+        var diagnosticList = returned.Select(entry =>
         {
+            var d = entry.Diagnostic;
             var lineSpan = d.Location.GetLineSpan();
             return new
             {
@@ -100,7 +116,8 @@ public partial class RoslynService
                 line = lineSpan.StartLinePosition.Line,
                 column = lineSpan.StartLinePosition.Character,
                 endLine = lineSpan.EndLinePosition.Line,
-                endColumn = lineSpan.EndLinePosition.Character
+                endColumn = lineSpan.EndLinePosition.Character,
+                targetFrameworks = entry.TargetFrameworks
             };
         }).ToList();
 

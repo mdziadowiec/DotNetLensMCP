@@ -8,11 +8,15 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var project = _solution!.Projects.FirstOrDefault(p => p.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
-        if (project == null)
-        {
-            return CreateErrorResponse(ErrorCodes.FileNotFound, $"Project '{projectName}' not found");
-        }
+        if (string.IsNullOrWhiteSpace(projectName))
+            return CreateErrorResponse(ErrorCodes.InvalidParameter, "projectName is required");
+
+        var (projects, projectError) = ResolveProjects(projectName);
+        if (projects == null)
+            return projectError!;
+
+        // A multi-target project generates code per target; the first target stands for all of them.
+        var project = projects[0];
 
         var compilation = await GetProjectCompilationAsync(project);
         if (compilation == null)
