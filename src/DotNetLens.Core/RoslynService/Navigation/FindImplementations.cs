@@ -49,7 +49,8 @@ public partial class RoslynService
 
         using var cts = CreateTimeoutCts();
         var implementations = await SymbolFinder.FindImplementationsAsync(typeSymbol, _solution!, cancellationToken: cts.Token);
-        var allImplementations = implementations.ToList();
+        var seen = new SeenDeclarations();
+        var allImplementations = implementations.Where(seen.Add).ToList();
         var totalImplementations = allImplementations.Count;
 
         var implementationList = new List<object>();

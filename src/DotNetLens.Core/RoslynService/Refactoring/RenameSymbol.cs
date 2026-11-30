@@ -82,17 +82,26 @@ public partial class RoslynService
         var totalFiles = 0;
         var totalChanges = 0;
 
+        // A file compiled in several projects, such as each target of a multi-target project, is
+        // one changed document per project, with the same edits.
+        var seenFiles = new HashSet<string>(PathComparison == StringComparison.OrdinalIgnoreCase
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal);
+
         foreach (var projectChanges in solutionChanges.GetProjectChanges())
         {
             foreach (var changedDocumentId in projectChanges.GetChangedDocuments())
             {
-                totalFiles++;
 
                 var oldDocument = _solution!.GetDocument(changedDocumentId);
                 var newDocument = newSolution.GetDocument(changedDocumentId);
 
                 if (oldDocument == null || newDocument == null)
                     continue;
+                if (oldDocument.FilePath != null && !seenFiles.Add(oldDocument.FilePath))
+                    continue;
+
+                totalFiles++;
 
                 var oldText = await oldDocument.GetTextAsync();
                 var newText = await newDocument.GetTextAsync();

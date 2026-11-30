@@ -8,7 +8,7 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var registrations = new List<object>();
+        var registrations = new UniqueResultList();
         var diMethodPatterns = new[]
         {
             "AddScoped", "AddTransient", "AddSingleton", "AddHostedService",

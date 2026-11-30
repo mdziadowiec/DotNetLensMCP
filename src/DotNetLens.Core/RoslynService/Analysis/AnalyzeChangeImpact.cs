@@ -81,7 +81,7 @@ public partial class RoslynService
         // Find all references
         using var cts = CreateTimeoutCts();
         var references = await SymbolFinder.FindReferencesAsync(symbol, _solution!, cancellationToken: cts.Token);
-        var allLocations = references.SelectMany(r => r.Locations).ToList();
+        var allLocations = DistinctSourceReferences(references);
 
         var impactedLocations = new List<object>();
         var breakingChanges = 0;

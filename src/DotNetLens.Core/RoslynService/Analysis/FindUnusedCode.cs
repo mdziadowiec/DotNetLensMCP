@@ -24,6 +24,7 @@ public partial class RoslynService
 
         // Track counts by kind for summary
         var countByKind = new Dictionary<string, int>();
+        var seen = new SeenDeclarations();
 
         foreach (var project in projectsToAnalyze)
         {
@@ -55,6 +56,9 @@ public partial class RoslynService
                     if (typeSymbol.IsImplicitlyDeclared ||
                         typeSymbol.IsExtern ||
                         !typeSymbol.Locations.Any(loc => loc.IsInSource))
+                        continue;
+
+                    if (!seen.Add(typeSymbol))
                         continue;
 
                     // Filter by accessibility
@@ -145,6 +149,9 @@ public partial class RoslynService
                         break;
 
                     if (member is not (IMethodSymbol or IPropertySymbol or IFieldSymbol))
+                        continue;
+
+                    if (!seen.Add(member))
                         continue;
 
                     // Skip compiler-generated, extern, and symbols not in source

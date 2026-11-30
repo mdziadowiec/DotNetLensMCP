@@ -13,6 +13,7 @@ public partial class RoslynService
         // Check if query contains glob patterns
         bool isGlobPattern = query.Contains('*') || query.Contains('?');
 
+        var seen = new SeenDeclarations();
         foreach (var project in _solution!.Projects)
         {
             var compilation = await GetProjectCompilationAsync(project);
@@ -55,7 +56,7 @@ public partial class RoslynService
                 }
 
                 var location = symbol.Locations.FirstOrDefault(loc => loc.IsInSource);
-                if (location == null) continue;
+                if (location == null || !seen.Add(symbol)) continue;
 
                 var lineSpan = location.GetLineSpan();
 

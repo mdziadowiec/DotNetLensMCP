@@ -9,7 +9,7 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var results = new List<object>();
+        var results = new UniqueResultList();
         var (projects, projectsError) = ResolveProjects(projectName);
         if (projects == null)
             return projectsError!;

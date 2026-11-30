@@ -32,7 +32,8 @@ public partial class RoslynService
         var derivedTypes = await SymbolFinder.FindDerivedClassesAsync(
             baseType, _solution!, transitive: includeTransitive, cancellationToken: cts.Token);
 
-        var derivedList = derivedTypes.ToList();
+        var seen = new SeenDeclarations();
+        var derivedList = derivedTypes.Where(seen.Add).ToList();
         var totalCount = derivedList.Count;
 
         var results = derivedList

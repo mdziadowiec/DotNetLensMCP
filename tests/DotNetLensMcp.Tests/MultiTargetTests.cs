@@ -11,6 +11,8 @@ namespace DotNetLensMcp.Tests;
 /// <remarks>
 /// <c>Sample.cs</c> has an unused variable in every target (<c>unusedEverywhere</c>) and one that
 /// only the net8.0 target compiles (<c>unusedOnNet8</c>). Both are warning CS0168.
+/// <c>Usage.cs</c> calls <c>Sample.Shared</c> once, through <c>Derived</c>, which derives from
+/// <c>Sample</c>. Roslyn finds each of these once per target; the tools report each once.
 /// </remarks>
 public class MultiTargetTests : IAsyncLifetime
 {
@@ -106,6 +108,77 @@ public class MultiTargetTests : IAsyncLifetime
         var result = await _service.FindLargeClassesAsync(projectFilter: "NoSuchProject");
 
         ErrorContext(result, ErrorCodes.ProjectNotFound);
+    }
+
+    [Fact]
+    public async Task References_ToAMethodInAMultiTargetProject_AreReportedOnce()
+    {
+        var (line, column) = SharedPosition();
+
+        Data(await _service.FindReferencesAsync(SamplePath, line, column))["totalReferences"]!.Value<int>().Should().Be(1);
+        Data(await _service.FindCallersAsync(SamplePath, line, column))["callers"]!.Should().HaveCount(1);
+        Data(await _service.AnalyzeChangeImpactAsync(SamplePath, line, column, "rename", "Other"))["impactedLocations"]!
+            .Should().HaveCount(1);
+        Data(await _service.AnalyzeMethodAsync("Sample", "Shared"))["totalCallers"]!.Value<int>().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CallGraph_OfAMultiTargetProject_HasEachEdgeOnceAndNoFalseCycle()
+    {
+        var data = Data(await _service.GetCallGraphAsync("Sample", "Shared", depth: 2, direction: "callers"));
+
+        data["edges"]!.Should().HaveCount(1);
+        data["cycleNodes"]!.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Declarations_InAMultiTargetProject_AreListedOnce()
+    {
+        Data(await _service.SearchSymbolsAsync("Shared", null, 50))["results"]!.Should().HaveCount(1);
+        Data(await _service.GetDerivedTypesAsync("Sample"))["derivedTypes"]!.Should().HaveCount(1);
+
+        var unused = Data(await _service.FindUnusedCodeAsync("MultiTargetLib", includePrivate: true, includeInternal: true))["unusedSymbols"]!
+            .Select(u => u["fullyQualifiedName"]!.Value<string>()).ToList();
+        unused.Should().OnlyHaveUniqueItems().And.Contain("MultiTargetLib.Sample.Net8Only()");
+    }
+
+    [Fact]
+    public async Task LargeClasses_ReportsEachTypeOnce_WithTheMostMembersAndItsRealLineCount()
+    {
+        var classes = Data(await _service.FindLargeClassesAsync(memberCountThreshold: 0, lineCountThreshold: 0))["classes"]!;
+
+        classes.Select(c => c["fullName"]!.Value<string>()).Should().OnlyHaveUniqueItems();
+        var sample = classes.Single(c => c["fullName"]!.Value<string>() == "MultiTargetLib.Sample");
+        sample["memberCount"]!.Value<int>().Should().Be(2, "the net8.0 target also declares Net8Only");
+        var lines = File.ReadAllLines(SamplePath);
+        var classStart = Array.FindIndex(lines, l => l.StartsWith("public class Sample", StringComparison.Ordinal));
+        sample["lineCount"]!.Value<int>().Should().Be(lines.Length - classStart, "the class runs from its declaration to the last line");
+    }
+
+    [Fact]
+    public async Task RenamePreview_ListsEachFileOnce()
+    {
+        var (line, column) = SharedPosition();
+
+        var data = Data(await _service.RenameSymbolAsync(SamplePath, line, column, "Common", preview: true));
+
+        data["changes"]!.Select(c => c["filePath"]!.Value<string>())
+            .Should().BeEquivalentTo("MultiTargetLib/Sample.cs", "MultiTargetLib/Usage.cs");
+    }
+
+    [Fact]
+    public async Task DocumentScans_ReportAFindingInAMultiTargetProjectOnce()
+    {
+        var violations = Data(await _service.FindAsyncViolationsAsync("MultiTargetLib"))["violations"]!;
+
+        violations.Should().ContainSingle().Which["project"]!.Value<string>().Should().Be("MultiTargetLib");
+    }
+
+    private static (int Line, int Column) SharedPosition()
+    {
+        var lines = File.ReadAllLines(SamplePath);
+        var line = Array.FindIndex(lines, l => l.Contains("void Shared()", StringComparison.Ordinal));
+        return (line, lines[line].IndexOf("Shared", StringComparison.Ordinal));
     }
 
     /// <summary>Each CS0168 diagnostic's variable name, with the target frameworks it was reported in.</summary>

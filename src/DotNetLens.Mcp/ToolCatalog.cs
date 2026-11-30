@@ -1293,7 +1293,7 @@ USAGE: get_call_graph(typeName: ""OrderService"", methodName: ""PlaceOrder"", de
 
 DIRECTIONS: 'callees' (default) — what this method calls; 'callers' — who calls this; 'both' — bidirectional
 OUTPUT: { nodes, edges, cycleNodes } — graph structure for visualization or analysis.
-Cycle detection prevents infinite recursion; cycle nodes are listed separately.",
+Each method is expanded once. cycleNodes lists the methods that lie on a cycle of calls (recursion, or methods that call each other); a method reached twice without a cycle is not one.",
                 InputSchema = new
                 {
                     type = "object",

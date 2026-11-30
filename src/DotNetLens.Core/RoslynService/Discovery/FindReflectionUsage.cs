@@ -8,7 +8,7 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var usages = new List<object>();
+        var usages = new UniqueResultList();
         var reflectionApis = new[]
         {
             "GetType", "GetMethod", "GetProperty", "GetField", "GetEvent",

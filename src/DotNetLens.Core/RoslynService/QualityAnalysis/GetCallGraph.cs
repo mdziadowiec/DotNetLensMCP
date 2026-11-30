@@ -30,9 +30,12 @@ public partial class RoslynService
             return methodError!;
 
         var nodes = new Dictionary<string, object>(StringComparer.Ordinal);
-        var edges = new List<object>();
+        // A set: Roslyn finds a call once per project that compiles its file, such as each target
+        // of a multi-target project.
+        var edges = new HashSet<(string From, string To)>();
+        // Methods already expanded. Reaching one again is not a cycle: in A -> B -> D, A -> C -> D,
+        // D is reached twice.
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        var cycleNodes = new HashSet<string>(StringComparer.Ordinal);
 
         var rootFqn = rootMethod.OriginalDefinition.ToDisplayString();
         nodes[rootFqn] = MakeCallGraphNode(rootMethod, isRoot: true);
@@ -48,11 +51,17 @@ public partial class RoslynService
             if (remaining <= 0) continue;
 
             if (direction is "callees" or "both")
-                await ExpandCalleesAsync(current, currentFqn, remaining, nodes, edges, visited, cycleNodes, queue);
+                await ExpandCalleesAsync(current, currentFqn, remaining, nodes, edges, visited, queue);
 
             if (direction is "callers" or "both")
-                await ExpandCallersAsync(current, currentFqn, remaining, nodes, edges, visited, cycleNodes, queue, cts.Token);
+                await ExpandCallersAsync(current, currentFqn, remaining, nodes, edges, visited, queue, cts.Token);
         }
+
+        var edgeList = edges
+            .OrderBy(e => e.From, StringComparer.Ordinal)
+            .ThenBy(e => e.To, StringComparer.Ordinal)
+            .ToList();
+        var cycleNodes = NodesOnCycles(edgeList);
 
         return CreateSuccessResponse(
             data: new
@@ -61,11 +70,11 @@ public partial class RoslynService
                 direction,
                 depth,
                 nodeCount = nodes.Count,
-                edgeCount = edges.Count,
+                edgeCount = edgeList.Count,
                 cycleCount = cycleNodes.Count,
                 nodes = nodes.Values.ToList(),
-                edges,
-                cycleNodes = cycleNodes.ToList()
+                edges = edgeList.Select(e => new { from = e.From, to = e.To, kind = "calls" }).ToList(),
+                cycleNodes
             },
             suggestedNextTools: new[]
             {
@@ -80,9 +89,8 @@ public partial class RoslynService
         string methodFqn,
         int remaining,
         Dictionary<string, object> nodes,
-        List<object> edges,
+        HashSet<(string From, string To)> edges,
         HashSet<string> visited,
-        HashSet<string> cycleNodes,
         Queue<(IMethodSymbol, string, int)> queue)
     {
         var srcLocation = method.Locations.FirstOrDefault(l => l.IsInSource);
@@ -108,15 +116,10 @@ public partial class RoslynService
             var calleeFqn = callee0.ToDisplayString();
             if (!localSeen.Add(calleeFqn)) continue;
 
-            edges.Add(new { from = methodFqn, to = calleeFqn, kind = "calls" });
-
-            if (visited.Contains(calleeFqn))
-            {
-                cycleNodes.Add(calleeFqn);
+            edges.Add((methodFqn, calleeFqn));
+            if (!visited.Add(calleeFqn))
                 continue;
-            }
 
-            visited.Add(calleeFqn);
             // A callee in a project of the other language is metadata here. Follow it into its declaration,
             // but keep the key this caller gave it, so the node's outgoing edges use the same key.
             var declaration = await ToSourceDefinitionAsync(callee0) as IMethodSymbol ?? callee0;
@@ -132,9 +135,8 @@ public partial class RoslynService
         string methodFqn,
         int remaining,
         Dictionary<string, object> nodes,
-        List<object> edges,
+        HashSet<(string From, string To)> edges,
         HashSet<string> visited,
-        HashSet<string> cycleNodes,
         Queue<(IMethodSymbol, string, int)> queue,
         CancellationToken cancellationToken = default)
     {
@@ -147,20 +149,96 @@ public partial class RoslynService
             var caller0 = callerMethod.OriginalDefinition;
             var callerFqn = caller0.ToDisplayString();
 
-            edges.Add(new { from = callerFqn, to = methodFqn, kind = "calls" });
-
-            if (visited.Contains(callerFqn))
-            {
-                cycleNodes.Add(callerFqn);
+            edges.Add((callerFqn, methodFqn));
+            if (!visited.Add(callerFqn))
                 continue;
-            }
 
-            visited.Add(callerFqn);
             nodes[callerFqn] = MakeCallGraphNode(caller0, isRoot: false);
 
             if (remaining > 1 && caller0.Locations.Any(l => l.IsInSource))
                 queue.Enqueue((caller0, callerFqn, remaining - 1));
         }
+    }
+
+    /// <summary>
+    /// The methods that lie on a cycle of calls in the graph: those in a strongly connected
+    /// component of more than one method, and those that call themselves. Sorted by name.
+    /// </summary>
+    private static List<string> NodesOnCycles(IReadOnlyList<(string From, string To)> edges)
+    {
+        var successors = edges
+            .GroupBy(e => e.From, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(e => e.To).ToList(), StringComparer.Ordinal);
+        var allNodes = edges.SelectMany(e => new[] { e.From, e.To }).Distinct(StringComparer.Ordinal).ToList();
+
+        // Tarjan's algorithm, without recursion so a deep graph cannot overflow the stack.
+        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lowLink = new Dictionary<string, int>(StringComparer.Ordinal);
+        var onStack = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<string>();
+        var result = new List<string>();
+        var nextIndex = 0;
+
+        foreach (var start in allNodes)
+        {
+            if (index.ContainsKey(start)) continue;
+
+            var work = new Stack<(string Node, int NextSuccessor)>();
+            work.Push((start, 0));
+            index[start] = lowLink[start] = nextIndex++;
+            stack.Push(start);
+            onStack.Add(start);
+
+            while (work.Count > 0)
+            {
+                var (node, next) = work.Pop();
+                var nodeSuccessors = successors.GetValueOrDefault(node) ?? [];
+
+                if (next < nodeSuccessors.Count)
+                {
+                    work.Push((node, next + 1));
+                    var successor = nodeSuccessors[next];
+                    if (!index.ContainsKey(successor))
+                    {
+                        index[successor] = lowLink[successor] = nextIndex++;
+                        stack.Push(successor);
+                        onStack.Add(successor);
+                        work.Push((successor, 0));
+                    }
+                    else if (onStack.Contains(successor))
+                    {
+                        lowLink[node] = Math.Min(lowLink[node], index[successor]);
+                    }
+                    continue;
+                }
+
+                // All successors done: close the component if node is its root, then report to the parent.
+                if (lowLink[node] == index[node])
+                {
+                    var component = new List<string>();
+                    string member;
+                    do
+                    {
+                        member = stack.Pop();
+                        onStack.Remove(member);
+                        component.Add(member);
+                    }
+                    while (member != node);
+
+                    if (component.Count > 1 || successors.GetValueOrDefault(node)?.Contains(node) == true)
+                        result.AddRange(component);
+                }
+
+                if (work.Count > 0)
+                {
+                    var parent = work.Peek().Node;
+                    lowLink[parent] = Math.Min(lowLink[parent], lowLink[node]);
+                }
+            }
+        }
+
+        result.Sort(StringComparer.Ordinal);
+        return result;
     }
 
     private object MakeCallGraphNode(IMethodSymbol method, bool isRoot, IMethodSymbol? declaration = null)

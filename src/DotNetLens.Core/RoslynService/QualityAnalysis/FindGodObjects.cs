@@ -34,18 +34,14 @@ public partial class RoslynService
 
                 var memberCount = type.GetMembers()
                     .Count(m => !m.IsImplicitlyDeclared && m.Kind != SymbolKind.NamedType);
-                var lineCount = type.Locations
-                    .Where(l => l.IsInSource)
-                    .Sum(l =>
-                    {
-                        var span = l.GetLineSpan();
-                        return span.EndLinePosition.Line - span.StartLinePosition.Line + 1;
-                    });
+                var lineCount = DeclarationLineCount(type);
 
                 if (memberCount >= memberThreshold || lineCount >= lineThreshold)
                     candidates.Add((type, memberCount, lineCount));
             }
         }
+
+        candidates = OnePerDeclaration(candidates);
 
         // Phase 2: compute outgoing namespace coupling via using directives.
         // Syntactic analysis avoids dependency on perfect symbol binding, which can

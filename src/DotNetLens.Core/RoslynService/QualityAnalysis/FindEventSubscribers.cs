@@ -15,7 +15,7 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var results = new List<object>();
+        var results = new UniqueResultList();
 
         var (projects, projectsError) = ResolveProjects(projectFilter);
         if (projects == null)
@@ -53,7 +53,7 @@ public partial class RoslynService
                         var loc = stmt.GetLocation().GetLineSpan();
 
                         results.Add(BuildSubscriberResult(evSym, kind, handlerKind,
-                            stmt.DelegateExpression.ToString(), loc, document.Project.Name));
+                            stmt.DelegateExpression.ToString(), loc, ProjectBaseName(document.Project.Name)));
                     }
                 }
                 else
@@ -79,7 +79,7 @@ public partial class RoslynService
                         var loc = assignment.GetLocation().GetLineSpan();
 
                         results.Add(BuildSubscriberResult(evSym, kind, handlerKind,
-                            assignment.Right.ToString(), loc, document.Project.Name));
+                            assignment.Right.ToString(), loc, ProjectBaseName(document.Project.Name)));
                     }
                 }
             }

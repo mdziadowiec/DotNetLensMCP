@@ -439,6 +439,98 @@ public partial class RoslynService : IDisposable
             }));
     }
 
+    // A source file that is compiled in several projects, such as each target of a multi-target
+    // project or a linked file, is analyzed once per project. The helpers below report what such
+    // a file contains once.
+
+    /// <summary>
+    /// The source locations of <paramref name="references"/>, each once.
+    /// </summary>
+    private static List<ReferenceLocation> DistinctSourceReferences(IEnumerable<ReferencedSymbol> references) =>
+        references
+            .SelectMany(r => r.Locations)
+            .Where(l => l.Location.IsInSource)
+            .DistinctBy(l => (l.Location.SourceTree!.FilePath, l.Location.SourceSpan))
+            .ToList();
+
+    /// <summary>
+    /// The source call sites of <paramref name="callers"/>, each once, with the method that calls from it.
+    /// </summary>
+    private static List<(ISymbol CallingSymbol, Location Location)> DistinctCallSites(IEnumerable<SymbolCallerInfo> callers) =>
+        callers
+            .SelectMany(c => c.Locations.Where(l => l.IsInSource).Select(l => (c.CallingSymbol, Location: l)))
+            .DistinctBy(site => (site.Location.SourceTree!.FilePath, site.Location.SourceSpan))
+            .ToList();
+
+    /// <summary>
+    /// The declarations a tool has reported, to report each once.
+    /// </summary>
+    private sealed class SeenDeclarations
+    {
+        private readonly HashSet<(string FilePath, int Start, SymbolKind Kind, string Name)> _seen = new();
+
+        /// <summary>
+        /// Records <paramref name="symbol"/>.
+        /// </summary>
+        /// <returns>
+        /// <see langword="false"/> when the same declaration was recorded from another project;
+        /// otherwise <see langword="true"/>, also for a symbol that is not declared in source.
+        /// </returns>
+        public bool Add(ISymbol symbol)
+        {
+            var location = symbol.Locations.FirstOrDefault(l => l.IsInSource);
+            return location == null
+                || _seen.Add((location.SourceTree!.FilePath, location.SourceSpan.Start, symbol.Kind, symbol.MetadataName));
+        }
+    }
+
+    /// <summary>
+    /// A result list that keeps one copy of results that serialize to the same JSON.
+    /// </summary>
+    /// <remarks>
+    /// For tools that scan the documents of each project: the same finding in the same file has
+    /// the same location and text in every project, so its copies serialize alike. Because a
+    /// copy is never added, <see cref="List{T}.Count"/> counts distinct results, and a tool's
+    /// result limit stays exact.
+    /// </remarks>
+    private sealed class UniqueResultList : List<object>
+    {
+        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+
+        public new void Add(object item)
+        {
+            if (_seen.Add(System.Text.Json.JsonSerializer.Serialize(item)))
+                base.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// The number of source lines a type's declarations span, summed over the parts of a partial type.
+    /// </summary>
+    private static int DeclarationLineCount(INamedTypeSymbol type) =>
+        type.DeclaringSyntaxReferences.Sum(reference =>
+        {
+            var node = reference.GetSyntax();
+            // VB.NET points at the "Class X" statement; the block around it holds the body.
+            if (node.Parent is Microsoft.CodeAnalysis.VisualBasic.Syntax.TypeBlockSyntax block && block.BlockStatement == node)
+                node = block;
+            var span = node.SyntaxTree.GetLineSpan(node.Span);
+            return span.EndLinePosition.Line - span.StartLinePosition.Line + 1;
+        });
+
+    /// <summary>
+    /// Keeps one entry per type declaration: the one with the most members, since a file compiled
+    /// for several targets can declare different members in each.
+    /// </summary>
+    private static List<(INamedTypeSymbol type, int memberCount, int lineCount)> OnePerDeclaration(
+        IEnumerable<(INamedTypeSymbol type, int memberCount, int lineCount)> types) =>
+        types
+            .GroupBy(t => t.type.Locations.FirstOrDefault(l => l.IsInSource) is { } location
+                ? $"{location.SourceTree!.FilePath}|{location.SourceSpan.Start}"
+                : QualifiedName(t.type))
+            .Select(group => group.MaxBy(t => t.memberCount))
+            .ToList();
+
     /// <summary>The project name without the <c>(net8.0)</c> suffix of a multi-target project.</summary>
     private static string ProjectBaseName(string projectName)
     {

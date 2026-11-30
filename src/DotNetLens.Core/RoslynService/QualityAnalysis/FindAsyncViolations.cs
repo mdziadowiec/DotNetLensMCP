@@ -10,7 +10,7 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var violations = new List<object>();
+        var violations = new UniqueResultList();
 
         var (projects, projectsError) = ResolveProjects(projectFilter);
         if (projects == null)
@@ -48,7 +48,7 @@ public partial class RoslynService
                         symbol = sym.ToDisplayString(),
                         filePath = FormatPath(loc.Path),
                         line = loc.StartLinePosition.Line,
-                        project = project.Name
+                        project = ProjectBaseName(project.Name)
                     });
                 }
 
@@ -79,7 +79,7 @@ public partial class RoslynService
                         symbol = callee.ContainingType?.ToDisplayString(),
                         filePath = FormatPath(loc.Path),
                         line = loc.StartLinePosition.Line,
-                        project = project.Name
+                        project = ProjectBaseName(project.Name)
                     });
                 }
 
@@ -103,7 +103,7 @@ public partial class RoslynService
                         symbol = prop.ContainingType?.ToDisplayString(),
                         filePath = FormatPath(loc.Path),
                         line = loc.StartLinePosition.Line,
-                        project = project.Name
+                        project = ProjectBaseName(project.Name)
                     });
                 }
             }

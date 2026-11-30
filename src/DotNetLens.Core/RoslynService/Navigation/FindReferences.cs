@@ -39,10 +39,7 @@ public partial class RoslynService
 
         using var cts = CreateTimeoutCts();
         var references = await SymbolFinder.FindReferencesAsync(symbol, _solution!, cancellationToken: cts.Token);
-        var allLocations = references
-            .SelectMany(r => r.Locations)
-            .Where(loc => loc.Location.IsInSource)
-            .ToList();
+        var allLocations = DistinctSourceReferences(references);
 
         var totalReferences = allLocations.Count;
         var referenceList = new List<object>();

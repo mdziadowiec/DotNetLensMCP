@@ -466,7 +466,7 @@ dotnet test
 dotnet test --filter "FullyQualifiedName~VbNetTests"
 ```
 
-The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations. `OverloadAndConversionTests` uses its overloads (`CsSample/TextJoiner.cs`) and VB.NET structure (`VbNetSample/Measurement.vb`). `MultiTargetTests` loads `TestSolutions/MultiTarget/`, one project that targets net8.0 and net10.0. Restore it once (`dotnet restore tests/DotNetLensMcp.Tests/TestSolutions/MultiTarget/MultiTarget.sln`) before you run the tests; like the other fixtures, its `obj` folder is not committed.
+The VB.NET integration tests load `tests/DotNetLensMcp.Tests/TestSolutions/VbNetSample/` (a standalone VB.NET library) and `TestSolutions/MixedSample/` (a C# project that references a VB.NET project). `CrossLanguageTests` checks that navigation from C# code reaches the VB.NET declarations. `OverloadAndConversionTests` uses its overloads (`CsSample/TextJoiner.cs`) and VB.NET structure (`VbNetSample/Measurement.vb`), and `CallGraphShapeTests` its call diamond and cycle (`CsSample/CallShapes.cs`). `MultiTargetTests` loads `TestSolutions/MultiTarget/`, one project that targets net8.0 and net10.0, and checks that tools report what its files declare and reference once, not once per target. Restore it once (`dotnet restore tests/DotNetLensMcp.Tests/TestSolutions/MultiTarget/MultiTarget.sln`) before you run the tests; like the other fixtures, its `obj` folder is not committed.
 
 ## Credits
 

@@ -10,7 +10,7 @@ public partial class RoslynService
     {
         EnsureSolutionLoaded();
 
-        var usages = new List<object>();
+        var usages = new UniqueResultList();
         var seen = new HashSet<string>();
 
         var (projects, projectsError) = ResolveProjects(projectFilter);
@@ -58,7 +58,7 @@ public partial class RoslynService
                         filePath = FormatPath(loc.Path),
                         line = loc.StartLinePosition.Line,
                         column = loc.StartLinePosition.Character,
-                        project = document.Project.Name
+                        project = ProjectBaseName(document.Project.Name)
                     });
                 }
 
@@ -88,7 +88,7 @@ public partial class RoslynService
                         filePath = FormatPath(loc.Path),
                         line = loc.StartLinePosition.Line,
                         column = loc.StartLinePosition.Character,
-                        project = document.Project.Name
+                        project = ProjectBaseName(document.Project.Name)
                     });
                 }
             }

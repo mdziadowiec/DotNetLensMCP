@@ -16,6 +16,7 @@ public partial class RoslynService
         if (projects == null)
             return projectsError!;
 
+        var seen = new SeenDeclarations();
         foreach (var project in projects)
         {
             if (violations.Count >= maxResults) break;
@@ -32,11 +33,13 @@ public partial class RoslynService
                 if (type.IsAnonymousType || type.IsImplicitlyDeclared) continue;
                 if (!type.Locations.Any(l => l.IsInSource)) continue;
 
-                CheckTypeNaming(type, violations, maxResults);
+                if (seen.Add(type))
+                    CheckTypeNaming(type, violations, maxResults);
 
                 foreach (var member in type.GetMembers().Where(m => !m.IsImplicitlyDeclared && m.Kind != SymbolKind.NamedType))
                 {
                     if (violations.Count >= maxResults) break;
+                    if (!seen.Add(member)) continue;
                     CheckMemberNaming(member, violations, maxResults);
                 }
             }

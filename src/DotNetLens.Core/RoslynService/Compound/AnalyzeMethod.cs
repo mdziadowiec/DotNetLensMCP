@@ -62,16 +62,18 @@ public partial class RoslynService
         {
             using var cts = CreateTimeoutCts();
             var callerSymbols = await SymbolFinder.FindCallersAsync(method, _solution!, cancellationToken: cts.Token);
-            var callerList = callerSymbols.ToList();
+            var callerList = DistinctCallSites(callerSymbols)
+                .GroupBy(site => site.CallingSymbol.ToDisplayString())
+                .ToList();
             totalCallers = callerList.Count;
 
             callers = callerList
                 .Take(maxCallers)
                 .Select(c => new
                 {
-                    callingMethod = c.CallingSymbol.ToDisplayString(),
-                    containingType = c.CallingSymbol.ContainingType?.Name,
-                    locations = c.Locations.Select(l =>
+                    callingMethod = c.Key,
+                    containingType = c.First().CallingSymbol.ContainingType?.Name,
+                    locations = c.Select(site => site.Location).Select(l =>
                     {
                         var lineSpan = l.GetLineSpan();
                         return new

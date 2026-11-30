@@ -30,19 +30,14 @@ public partial class RoslynService
                 var memberCount = type.GetMembers()
                     .Count(m => !m.IsImplicitlyDeclared && m.Kind != SymbolKind.NamedType);
 
-                var lineCount = type.Locations
-                    .Where(l => l.IsInSource)
-                    .Sum(l =>
-                    {
-                        var span = l.GetLineSpan();
-                        return span.EndLinePosition.Line - span.StartLinePosition.Line + 1;
-                    });
+                var lineCount = DeclarationLineCount(type);
 
                 if (memberCount >= memberCountThreshold || lineCount >= lineCountThreshold)
                     typed.Add((type, memberCount, lineCount));
             }
         }
 
+        typed = OnePerDeclaration(typed);
         typed.Sort((a, b) => b.memberCount.CompareTo(a.memberCount));
 
         var results = typed.Select(t => (object)new
