@@ -134,7 +134,7 @@ The daemon runs the calls of all its clients one at a time, in arrival order, so
 - When a client disconnects, for example because its session closed, the daemon skips that client's calls that have not started. Its running call stops at its next cancellation check. Reference searches and the other operations that `ROSLYN_TIMEOUT_SECONDS` bounds make that check; other tools run to the end.
 - The LSP front-end passes the editor's `$/cancelRequest` for its requests that read the workspace (definition, references, implementation, hover, document and workspace symbols, and call hierarchy) on to the daemon.
 - During a solution load, those requests wait for the load for up to 30 seconds, also when they arrive right after `initialized`. If it is still running, they fail with `RequestFailed` and the message that the solution is still loading, so an empty result always means that nothing was found.
-- The MCP server does not act on `notifications/cancelled` yet: it reads the next message only after the current call returns.
+- The MCP server acts on `notifications/cancelled`, which Claude Code sends, for example, when a tool call outlasts `MCP_TOOL_TIMEOUT`. It keeps reading messages while a call runs, and still runs the calls one at a time in arrival order. A canceled call that has not started is skipped, a running one stops at its next cancellation check, and neither gets a response. On the daemon, the call is canceled there as well.
 
 ### Log
 

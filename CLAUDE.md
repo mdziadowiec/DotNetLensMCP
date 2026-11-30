@@ -48,7 +48,7 @@
 | `DotNetLens.Core/RoslynService/Editor/`         | Typed editor API that the daemon serves to the LSP front-end (DTO records in Contracts, no MCP or LSP types) |
 | `DotNetLens.Core/Tools/McpToolCallHandler.cs`, `ToolArguments.cs` | Tool routing and argument mapping; shared by `InProcessToolHost` and the daemon |
 | `DotNetLens.Contracts/FileUri.cs`, `SolutionLocator.cs` | URI ↔ path conversion; deterministic solution discovery (a folder: most projects wins) |
-| `DotNetLens.Mcp/McpServer.cs`        | MCP protocol loop and JSON-RPC handling                             |
+| `DotNetLens.Mcp/McpServer.cs`        | MCP protocol loop and JSON-RPC handling; a reader keeps reading stdin while one worker answers messages in order, so `notifications/cancelled` cancels a queued or running tool call |
 | `DotNetLens.Mcp/ToolCatalog.cs`      | Tool definitions and input schemas                                  |
 | `DotNetLens.Mcp/IToolHost.cs`, `InProcessToolHost.cs`, `DaemonToolHost.cs` | Where tool calls run: on the daemon (default; reconnects, retries a call once if the daemon was already gone) or in-process (`DOTNET_LENS_IN_PROCESS=1`). Load rule: a session's first `roslyn_load_solution`, and the first one after the `DOTNET_SOLUTION_PATH` auto-load (`ToolArguments.IsAutoLoad`), attach to the daemon's workspace; a repeat load of the same solution reloads it |
 | `DotNetLens.Core/ErrorCodes.cs`      | Structured error code constants                                     |

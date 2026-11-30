@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 
 namespace DotNetLensMcp;
 
@@ -16,6 +18,10 @@ public class McpServer : IDisposable
 
     // The DOTNET_SOLUTION_PATH auto-load; tool calls wait for it, initialize and tools/list do not.
     private Task _autoLoad = Task.CompletedTask;
+
+    // The tool calls that have been read and not yet answered, by request id, so that
+    // notifications/cancelled can cancel them. Added by the reader, removed by the worker.
+    private readonly ConcurrentDictionary<RequestId, CancellationTokenSource> _openCalls = new();
 
     /// <summary>
     /// Creates a server that runs every tool call in this process.
@@ -40,7 +46,23 @@ public class McpServer : IDisposable
         };
     }
 
-    public async Task RunAsync()
+    /// <summary>
+    /// Serves MCP over this process's stdin and stdout until stdin closes.
+    /// </summary>
+    public Task RunAsync() => RunAsync(Console.In, Console.Out);
+
+    /// <summary>
+    /// Serves MCP: reads one JSON-RPC message per line from <paramref name="reader"/> and writes the
+    /// responses to <paramref name="writer"/>, until the reader ends.
+    /// </summary>
+    /// <remarks>
+    /// One worker handles the messages one at a time, in arrival order, while this loop keeps
+    /// reading, so a <c>notifications/cancelled</c> reaches the server during a long tool call.
+    /// It cancels the call with that request id: a call that has not started is skipped, a running
+    /// one stops at its next cancellation check, and neither gets a response, as the MCP
+    /// specification asks.
+    /// </remarks>
+    internal async Task RunAsync(TextReader reader, TextWriter writer)
     {
         await LogAsync("Information", "Roslyn MCP Server starting...");
 
@@ -49,29 +71,105 @@ public class McpServer : IDisposable
         if (!string.IsNullOrEmpty(configuredPath))
             StartAutoLoad(configuredPath);
 
-        // Main event loop - read from stdin, write to stdout
-        using var reader = Console.In;
-        using var writer = Console.Out;
+        var messages = Channel.CreateUnbounded<ReceivedMessage>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        var worker = Task.Run(() => AnswerMessagesAsync(messages.Reader, writer));
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    var line = await reader.ReadLineAsync();
+                    if (line == null)
+                    {
+                        await LogAsync("Information", "Received EOF on stdin, shutting down");
+                        break;
+                    }
 
-        while (true)
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+
+                    await LogAsync("Debug", $"Received request: {line}");
+                    if (Receive(line) is { } message)
+                        messages.Writer.TryWrite(message);
+                }
+                catch (Exception ex)
+                {
+                    await LogAsync("Error", $"Error in main loop: {ex}");
+                }
+            }
+        }
+        finally
+        {
+            // The messages read before stdin closed are still answered.
+            messages.Writer.TryComplete();
+            await worker;
+        }
+    }
+
+    /// <summary>
+    /// A message read from the client, with the id and cancellation of a tool call.
+    /// </summary>
+    private sealed record ReceivedMessage(string Line, RequestId? CallId, CancellationToken Cancellation);
+
+    /// <summary>
+    /// Acts on a <c>notifications/cancelled</c> at once, and registers a tool call so that one can cancel it.
+    /// </summary>
+    /// <returns>The message to answer, or <see langword="null"/> for a cancellation, which needs no answer.</returns>
+    private ReceivedMessage? Receive(string line)
+    {
+        JsonRpcRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<JsonRpcRequest>(line, _jsonOptions);
+        }
+        catch (JsonException)
+        {
+            // HandleRequestAsync answers with the parse error.
+            return new ReceivedMessage(line, null, CancellationToken.None);
+        }
+
+        if (request?.Method == "notifications/cancelled")
+        {
+            if (CanceledRequestId(request.Params) is { } id && _openCalls.TryGetValue(id, out var call))
+            {
+                _ = LogAsync("Information", $"The client canceled tool call {id}");
+                call.Cancel();
+            }
+
+            return null;
+        }
+
+        // A second call with the id of a call still open cannot be canceled on its own.
+        var source = new CancellationTokenSource();
+        return request is { Method: "tools/call", Id: { } callId } && _openCalls.TryAdd(callId, source)
+            ? new ReceivedMessage(line, callId, source.Token)
+            : new ReceivedMessage(line, null, CancellationToken.None);
+    }
+
+    private RequestId? CanceledRequestId(JsonNode? parameters)
+    {
+        try
+        {
+            return parameters?["requestId"]?.Deserialize<RequestId>(_jsonOptions);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private async Task AnswerMessagesAsync(ChannelReader<ReceivedMessage> messages, TextWriter writer)
+    {
+        await foreach (var message in messages.ReadAllAsync())
         {
             try
             {
-                var line = await reader.ReadLineAsync();
-                if (line == null)
-                {
-                    await LogAsync("Information", "Received EOF on stdin, shutting down");
-                    break;
-                }
-
-                if (string.IsNullOrWhiteSpace(line))
-                    continue;
-
-                await LogAsync("Debug", $"Received request: {line}");
-
-                var response = await HandleRequestAsync(line);
-
-                if (response != null)
+                // A call canceled while it waited is skipped; one canceled while it ran is not answered.
+                var response = message.Cancellation.IsCancellationRequested
+                    ? null
+                    : await HandleRequestAsync(message.Line, message.Cancellation);
+                if (response != null && !message.Cancellation.IsCancellationRequested)
                 {
                     var responseJson = JsonSerializer.Serialize(response, _jsonOptions);
                     await writer.WriteLineAsync(responseJson);
@@ -83,6 +181,12 @@ public class McpServer : IDisposable
             catch (Exception ex)
             {
                 await LogAsync("Error", $"Error in main loop: {ex}");
+            }
+            finally
+            {
+                // The source is not disposed: the reader can still be canceling it, and it holds no timer.
+                if (message.CallId is { } id)
+                    _openCalls.TryRemove(id, out _);
             }
         }
     }
@@ -120,7 +224,12 @@ public class McpServer : IDisposable
         }
     }
 
-    internal async Task<object?> HandleRequestAsync(string requestJson)
+    /// <summary>
+    /// Handles one JSON-RPC message.
+    /// </summary>
+    /// <param name="ct">Cancels a tool call; the call then has no response.</param>
+    /// <returns>The response, or <see langword="null"/> for a notification or a canceled tool call.</returns>
+    internal async Task<object?> HandleRequestAsync(string requestJson, CancellationToken ct = default)
     {
         try
         {
@@ -150,7 +259,7 @@ public class McpServer : IDisposable
             {
                 "initialize" => await HandleInitializeAsync(id),
                 "tools/list" => await HandleListToolsAsync(id),
-                "tools/call" => await HandleToolCallAsync(id, paramsNode),
+                "tools/call" => await HandleToolCallAsync(id, paramsNode, ct),
                 _ => JsonRpc.CreateErrorResponse(id, JsonRpc.ErrorCodes.MethodNotFound, $"Method not found: {method}")
             };
         }
@@ -190,7 +299,7 @@ public class McpServer : IDisposable
         return Task.FromResult((object)JsonRpc.CreateSuccessResponse(id, new { tools }));
     }
 
-    private async Task<object> HandleToolCallAsync(RequestId? id, JsonNode? paramsNode)
+    private async Task<object?> HandleToolCallAsync(RequestId? id, JsonNode? paramsNode, CancellationToken ct)
     {
         try
         {
@@ -206,8 +315,8 @@ public class McpServer : IDisposable
 
             var toolArguments = new ToolArguments(arguments);
 
-            await _autoLoad;
-            var result = await _host.CallToolAsync(name, toolArguments);
+            await _autoLoad.WaitAsync(ct);
+            var result = await _host.CallToolAsync(name, toolArguments, ct);
 
             // Wrap result in MCP content format
             var mpcResult = new
@@ -233,6 +342,10 @@ public class McpServer : IDisposable
         {
             await LogAsync("Warning", $"Invalid tool arguments: {ex.Message}");
             return JsonRpc.CreateErrorResponse(id, JsonRpc.ErrorCodes.InvalidParams, ex.Message);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
         }
         catch (OperationCanceledException)
         {
