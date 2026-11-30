@@ -186,6 +186,14 @@ public sealed class LocalDaemonHost : IAsyncDisposable
             ? RunOnQueueAsync(() => _service.FindReferenceRangesAsync(filePath, line, character, includeDeclaration, ct), origin, ct)
             : Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
+    /// <summary>
+    /// Runs one editor read on the queue while the solution is loaded; otherwise returns <paramref name="whenNotLoaded"/>.
+    /// </summary>
+    internal Task<T> RunEditorReadAsync<T>(DaemonSession origin, Func<RoslynService, Task<T>> read, T whenNotLoaded, CancellationToken ct) =>
+        _state == DaemonLoadState.Loaded
+            ? RunOnQueueAsync(() => read(_service), origin, ct)
+            : Task.FromResult(whenNotLoaded);
+
     // A failed load reaches the client as a RemoteInvocationException with the original message;
     // its ErrorData is the ToolCallResult, so the front-end can rethrow the matching exception type.
     private static string ToLoadResponse(ToolCallResult result) =>

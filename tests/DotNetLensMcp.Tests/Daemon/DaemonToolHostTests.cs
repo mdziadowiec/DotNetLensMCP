@@ -562,6 +562,27 @@ public class DaemonToolHostTests
             string filePath, int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<EditorRange>>([]);
 
+        public Task<EditorHover?> GetHoverAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+            Task.FromResult<EditorHover?>(null);
+
+        public Task<IReadOnlyList<EditorSymbol>> GetDocumentSymbolsAsync(string filePath, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EditorSymbol>>([]);
+
+        public Task<IReadOnlyList<EditorSymbolLocation>> FindWorkspaceSymbolsAsync(string query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EditorSymbolLocation>>([]);
+
+        public Task<IReadOnlyList<EditorRange>> FindImplementationRangesAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EditorRange>>([]);
+
+        public Task<IReadOnlyList<EditorCallHierarchyItem>> PrepareCallHierarchyAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EditorCallHierarchyItem>>([]);
+
+        public Task<IReadOnlyList<EditorCall>> GetIncomingCallsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EditorCall>>([]);
+
+        public Task<IReadOnlyList<EditorCall>> GetOutgoingCallsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EditorCall>>([]);
+
         public void Dispose() => _disconnected.TrySetResult();
     }
 }

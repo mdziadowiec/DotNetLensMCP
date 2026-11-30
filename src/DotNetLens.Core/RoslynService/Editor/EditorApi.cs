@@ -141,30 +141,6 @@ public partial class RoslynService
         }
     }
 
-    private async Task<ISymbol?> TryResolveEditorSymbolAsync(string filePath, int line, int character, CancellationToken ct)
-    {
-        var document = await TryGetEditorDocumentAsync(filePath);
-        if (document == null)
-            return null;
-
-        var syntaxTree = await document.GetSyntaxTreeAsync(ct);
-        var semanticModel = await document.GetSemanticModelAsync(ct);
-        if (syntaxTree == null || semanticModel == null || ValidateLineColumn(syntaxTree, filePath, line, character) != null)
-            return null;
-
-        // FindToken also returns the token that owns surrounding trivia, so a position on a blank
-        // line would resolve to the next declaration. Only positions on a token, or just after its
-        // last character (where editors put the caret), count.
-        var position = GetPosition(syntaxTree, line, character);
-        var token = (await syntaxTree.GetRootAsync(ct)).FindToken(position);
-        if (position < token.Span.Start || position > token.Span.End)
-            return null;
-
-        var (symbol, _) = ResolveSymbolAtPosition(
-            new DocumentAnalysisContext(document, semanticModel, syntaxTree), filePath, line, character);
-        return symbol;
-    }
-
     private static EditorRange ToEditorRange(Location location)
     {
         var span = location.GetLineSpan();

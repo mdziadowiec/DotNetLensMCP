@@ -283,6 +283,35 @@ public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
     }
 
     [Fact]
+    public async Task Request_RightAfterInitialized_WaitsForTheLoad()
+    {
+        var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
+        await using var daemon = new LocalDaemonHost(MixedSamplePaths.SolutionPath, pipeName, TimeSpan.FromMinutes(5));
+        await daemon.StartAsync();
+        await using var client = LspTestClient.Start(new LspServerOptions(PipeName: pipeName));
+        var usageLine = LineOf("Console.WriteLine(_value)");
+
+        // Claude Code sends its first request straight after initialized, before the server's queue
+        // has run initialized. Sending both without waiting in between does the same.
+        await client.RequestAsync("initialize", new
+        {
+            processId = (int?)null,
+            rootUri = ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!),
+            capabilities = new { },
+        });
+        var initialized = client.NotifyAsync("initialized", new { });
+        var hover = await client.RequestAsync("textDocument/hover", new
+        {
+            textDocument = new { uri = _uri },
+            position = new { line = usageLine, character = _lines[usageLine].IndexOf("_value", StringComparison.Ordinal) },
+        });
+        await initialized;
+
+        client.Server.SolutionLoaded.IsCompleted.Should().BeTrue("the request waited for the load");
+        hover.ValueKind.Should().Be(JsonValueKind.Object, "after the load, the symbol is found, not reported as missing");
+    }
+
+    [Fact]
     public async Task Definition_LoadOutlastsTheWait_FailsWithStillLoading()
     {
         var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
@@ -303,6 +332,78 @@ public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
         failure.Which.ErrorCode.Should().Be(-32803, "RequestFailed tells the client the answer is not 'nothing found'");
         failure.Which.Message.Should().Contain("still loading");
         await client.Server.SolutionLoaded.WaitAsync(TimeSpan.FromMinutes(2));
+    }
+
+    [Fact]
+    public async Task HoverAndDocumentSymbols_AnswerInLspShapes()
+    {
+        await using var client = await StartAsync();
+        var usageLine = LineOf("Console.WriteLine(_value)");
+
+        var hover = await client.RequestAsync("textDocument/hover", new
+        {
+            textDocument = new { uri = _uri },
+            position = new { line = usageLine, character = _lines[usageLine].IndexOf("_value", StringComparison.Ordinal) },
+        });
+        var symbols = await client.RequestAsync("textDocument/documentSymbol", new { textDocument = new { uri = _uri } });
+
+        hover.GetProperty("contents").GetProperty("kind").GetString().Should().Be("markdown");
+        hover.GetProperty("contents").GetProperty("value").GetString().Should().Contain("_value As Integer");
+        hover.GetProperty("range").GetProperty("start").GetProperty("line").GetInt32().Should().Be(usageLine);
+
+        var type = symbols[0].GetProperty("children")[0];
+        type.GetProperty("name").GetString().Should().Be("TestService");
+        type.GetProperty("kind").GetInt32().Should().Be(5, "LSP SymbolKind.Class");
+        type.GetProperty("children").EnumerateArray().Select(c => c.GetProperty("name").GetString())
+            .Should().Contain(["DoWork", "GetValue"]);
+    }
+
+    [Fact]
+    public async Task WorkspaceSymbolAndImplementation_FindTheVisualBasicMembers()
+    {
+        await using var client = await StartAsync();
+        var interfaceUri = ClientStyleUri(Path.Combine(Path.GetDirectoryName(MixedSamplePaths.TestServiceVb)!, "ITestInterface.vb"));
+
+        var symbols = await client.RequestAsync("workspace/symbol", new { query = "DoWork" });
+        var implementations = await client.RequestAsync("textDocument/implementation", new
+        {
+            textDocument = new { uri = interfaceUri },
+            position = new { line = 2, character = 12 },
+        });
+
+        symbols.EnumerateArray().Select(s => s.GetProperty("containerName").GetString())
+            .Should().BeEquivalentTo("VbNetSample.VbNetSample.ITestInterface", "VbNetSample.VbNetSample.TestService");
+        implementations.GetArrayLength().Should().Be(1);
+        FileUri.ToLocalPath(implementations[0].GetProperty("uri").GetString()!).Should().BeEquivalentTo(MixedSamplePaths.TestServiceVb);
+        implementations[0].GetProperty("range").GetProperty("start").GetProperty("line").GetInt32()
+            .Should().Be(LineOf("Public Sub DoWork()"));
+    }
+
+    [Fact]
+    public async Task CallHierarchy_ItemFromPrepare_FindsIncomingAndOutgoingCalls()
+    {
+        await using var client = await StartAsync();
+        var declarationLine = LineOf("Public Function GetValue()");
+
+        var items = await client.RequestAsync("textDocument/prepareCallHierarchy", new
+        {
+            textDocument = new { uri = _uri },
+            position = new { line = declarationLine, character = _lines[declarationLine].IndexOf("GetValue", StringComparison.Ordinal) },
+        });
+        items.GetArrayLength().Should().Be(1);
+        var item = items[0];
+        item.GetProperty("name").GetString().Should().Be("GetValue");
+        item.GetProperty("kind").GetInt32().Should().Be(6, "LSP SymbolKind.Method");
+
+        var incoming = await client.RequestAsync("callHierarchy/incomingCalls", new { item });
+        var outgoing = await client.RequestAsync("callHierarchy/outgoingCalls", new { item });
+
+        incoming.GetArrayLength().Should().Be(1);
+        incoming[0].GetProperty("from").GetProperty("name").GetString().Should().Be("UseVb");
+        FileUri.ToLocalPath(incoming[0].GetProperty("from").GetProperty("uri").GetString()!)
+            .Should().BeEquivalentTo(MixedSamplePaths.VbConsumerCs);
+        incoming[0].GetProperty("fromRanges").GetArrayLength().Should().Be(1);
+        outgoing.GetArrayLength().Should().Be(0, "GetValue only reads a field");
     }
 
     private async Task<LspTestClient> StartAsync()

@@ -13,7 +13,11 @@ public static class PipeNames
     /// The version of the front-end/daemon contract. Raise it when a change to <see cref="IDaemonService"/>
     /// or <see cref="IDaemonEvents"/> breaks older peers.
     /// </summary>
-    public const int ContractVersion = 1;
+    /// <remarks>
+    /// 2: the editor calls for hover, document and workspace symbols, implementations and call
+    /// hierarchy; a front-end that makes them cannot use a daemon of version 1.
+    /// </remarks>
+    public const int ContractVersion = 2;
 
     /// <summary>
     /// The version of this build, as <c>major.minor.patch</c>. A daemon left running from an older

@@ -132,8 +132,8 @@ The daemon inherits the environment of the front-end that started it. Front-ends
 The daemon runs the calls of all its clients one at a time, in arrival order, so a call waits for the calls ahead of it. A slow call, such as `roslyn_find_unused_code` on a large solution, also delays the calls of other sessions.
 
 - When a client disconnects, for example because its session closed, the daemon skips that client's calls that have not started. Its running call stops at its next cancellation check. Reference searches and the other operations that `ROSLYN_TIMEOUT_SECONDS` bounds make that check; other tools run to the end.
-- The LSP front-end passes the editor's `$/cancelRequest` for definition and references on to the daemon.
-- During a solution load, the LSP front-end's definition and references requests wait for the load for up to 30 seconds. If it is still running, they fail with `RequestFailed` and the message that the solution is still loading, so an empty result always means that nothing was found.
+- The LSP front-end passes the editor's `$/cancelRequest` for its requests that read the workspace (definition, references, implementation, hover, document and workspace symbols, and call hierarchy) on to the daemon.
+- During a solution load, those requests wait for the load for up to 30 seconds, also when they arrive right after `initialized`. If it is still running, they fail with `RequestFailed` and the message that the solution is still loading, so an empty result always means that nothing was found.
 - The MCP server does not act on `notifications/cancelled` yet: it reads the next message only after the current call returns.
 
 ### Log
@@ -404,7 +404,7 @@ With `DOTNET_LENS_IN_PROCESS=1`, `DotNetLensMcp` runs the tools on its own Rosly
 | `src/DotNetLens.Mcp/` | Executable: MCP front-end; builds `DotNetLensMcp.dll` and the `dotnetlens` tool (`DotNetLens.Mcp.csproj`, holds the release notes) |
 | `src/DotNetLens.Contracts/` | Library: the front-end/daemon contract (`IDaemonService`, `IDaemonEvents`, DTOs), pipe names, daemon connect-or-start (`DaemonConnector`) and detached launch (`DaemonLauncher`), log path. No Roslyn reference |
 | `src/DotNetLens.Daemon/` | Executable: the shared daemon, `DotNetLensDaemon.dll`. Holds one Roslyn workspace per solution and serves it to every front-end over a named pipe, on one FIFO request queue; tracks each client's unsaved editor text. Ships next to `DotNetLensMcp.dll` and `DotNetLensLsp.dll` |
-| `src/DotNetLens.Lsp/` | Executable (experimental, not packed or published): LSP stdio front-end that serves C#/VB diagnostics, go-to-definition and find-references from the shared daemon. Its code uses only `DotNetLens.Contracts`, not Roslyn; builds `DotNetLensLsp.dll`. Not part of the 74 MCP tools |
+| `src/DotNetLens.Lsp/` | Executable (experimental, not packed or published): LSP stdio front-end that serves C#/VB diagnostics, go-to-definition, find-references, go-to-implementation, hover, document symbols, workspace symbols and call hierarchy (incoming and outgoing calls) from the shared daemon. Its code uses only `DotNetLens.Contracts`, not Roslyn; builds `DotNetLensLsp.dll`. Not part of the 74 MCP tools |
 | `src/DotNetLens.Core/RoslynService.cs` | Core workspace service, language helpers, compilation cache, source-generator handling |
 | `src/DotNetLens.Core/RoslynService/Language/` | C#/VB strategy-pattern implementations; language-specific helpers |
 | `src/DotNetLens.Core/RoslynService/Navigation/` | Symbol navigation tools (C#+VB) |
@@ -417,7 +417,7 @@ With `DOTNET_LENS_IN_PROCESS=1`, `DotNetLensMcp` runs the tools on its own Rosly
 | `src/DotNetLens.Core/RoslynService/Discovery/` | Discovery tools for attributes, DI, reflection, packages, and source generators |
 | `src/DotNetLens.Core/RoslynService/QualityAnalysis/` | Quality analysis tools — large classes, god objects, naming, async/disposable violations, call graph, etc. |
 | `src/DotNetLens.Core/RoslynService/Decompilation/` | ILSpy-backed tools — peek IL, inspect external assembly; `PEFileCache`, `IlDisassemblerAdapter` helpers |
-| `src/DotNetLens.Core/RoslynService/Editor/` | Typed, protocol-neutral editor API (set document text, diagnostics, definitions, references) that the daemon serves to the LSP front-end |
+| `src/DotNetLens.Core/RoslynService/Editor/` | Typed, protocol-neutral editor API that the daemon serves to the LSP front-end: `EditorApi.cs` (set document text, diagnostics, definitions, references) and `EditorNavigation.cs` (hover, document and workspace symbols, implementations, call hierarchy) |
 | `src/DotNetLens.Core/Tools/McpToolCallHandler.cs`, `ToolArguments.cs` | Tool routing and argument mapping, shared by the in-process host and the daemon |
 | `src/DotNetLens.Contracts/FileUri.cs`, `SolutionLocator.cs` | `file:` URI ↔ path conversion; deterministic solution discovery for front-ends |
 | `src/DotNetLens.Mcp/McpServer.cs` | MCP protocol loop and JSON-RPC handling |

@@ -13,7 +13,7 @@ public class CallShapes
     private void Left() => Bottom();
 
     private void Right() => Bottom();
-
+    /// <summary>Ends both branches of the diamond that <see cref="Top"/> starts.</summary>
     private void Bottom()
     {
     }

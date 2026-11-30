@@ -13,7 +13,8 @@ namespace DotNetLensLsp;
 /// <remarks>
 /// <para>
 /// <c>initialized</c> connects to the daemon, or starts it, and waits for its solution load off the
-/// queue. A definition or references request that arrives meanwhile waits for the load, up to
+/// queue. A request that reads the workspace (definition, references, implementation, hover,
+/// document and workspace symbols, call hierarchy) and arrives meanwhile waits for the load, up to
 /// <see cref="LspServerOptions.LoadWait"/>, and then fails with "still loading", so an empty result
 /// always means that nothing was found. When the daemon reports that another
 /// client changed the workspace, the open documents are published again. When it reports that a
@@ -124,7 +125,12 @@ internal sealed class LspHandlers
             new ServerCapabilities(
                 new TextDocumentSyncOptions(OpenClose: true, Change: 1, Save: new SaveOptions(IncludeText: true)),
                 DefinitionProvider: true,
-                ReferencesProvider: true),
+                ReferencesProvider: true,
+                HoverProvider: true,
+                DocumentSymbolProvider: true,
+                WorkspaceSymbolProvider: true,
+                ImplementationProvider: true,
+                CallHierarchyProvider: true),
             new ServerInfo(ServerName, ServerVersion));
     }
 
@@ -232,34 +238,100 @@ internal sealed class LspHandlers
     [JsonRpcMethod("textDocument/definition", UseSingleObjectParameterDeserialization = true)]
     public async Task<LspLocation[]> Definition(JsonElement @params, CancellationToken cancellationToken)
     {
-        await WaitWhileLoadingAsync(cancellationToken);
-        return await _queue.EnqueueAsync(async () =>
-        {
-            if (_state != SolutionState.Loaded)
-                return Array.Empty<LspLocation>();
-
-            var (path, line, character) = PositionOf(@params);
-            var ranges = await CallDaemonAsync(daemon => daemon.FindDefinitionsAsync(path, line, character, cancellationToken));
-            return (ranges ?? []).Select(ToLocation).ToArray();
-        }, cancellationToken);
+        var (path, line, character) = PositionOf(@params);
+        var ranges = await QueryAsync(daemon => daemon.FindDefinitionsAsync(path, line, character, cancellationToken), [], cancellationToken);
+        return ranges.Select(ToLocation).ToArray();
     }
 
     [JsonRpcMethod("textDocument/references", UseSingleObjectParameterDeserialization = true)]
     public async Task<LspLocation[]> References(JsonElement @params, CancellationToken cancellationToken)
     {
-        await WaitWhileLoadingAsync(cancellationToken);
-        return await _queue.EnqueueAsync(async () =>
-        {
-            if (_state != SolutionState.Loaded)
-                return Array.Empty<LspLocation>();
+        var (path, line, character) = PositionOf(@params);
+        var includeDeclaration = @params.TryGetProperty("context", out var context)
+            && context.TryGetProperty("includeDeclaration", out var flag)
+            && flag.ValueKind == JsonValueKind.True;
+        var ranges = await QueryAsync(
+            daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration, cancellationToken), [], cancellationToken);
+        return ranges.Select(ToLocation).ToArray();
+    }
 
-            var (path, line, character) = PositionOf(@params);
-            var includeDeclaration = @params.TryGetProperty("context", out var context)
-                && context.TryGetProperty("includeDeclaration", out var flag)
-                && flag.ValueKind == JsonValueKind.True;
-            var ranges = await CallDaemonAsync(daemon => daemon.FindReferenceRangesAsync(path, line, character, includeDeclaration, cancellationToken));
-            return (ranges ?? []).Select(ToLocation).ToArray();
-        }, cancellationToken);
+    [JsonRpcMethod("textDocument/implementation", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspLocation[]> Implementation(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var (path, line, character) = PositionOf(@params);
+        var ranges = await QueryAsync(daemon => daemon.FindImplementationRangesAsync(path, line, character, cancellationToken), [], cancellationToken);
+        return ranges.Select(ToLocation).ToArray();
+    }
+
+    [JsonRpcMethod("textDocument/hover", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspHover?> Hover(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var (path, line, character) = PositionOf(@params);
+        var hover = await QueryAsync(daemon => daemon.GetHoverAsync(path, line, character, cancellationToken), null, cancellationToken);
+        return hover is null ? null : new LspHover(new MarkupContent("markdown", hover.Markdown), ToLspRange(hover.Range));
+    }
+
+    [JsonRpcMethod("textDocument/documentSymbol", UseSingleObjectParameterDeserialization = true)]
+    public async Task<DocumentSymbol[]> DocumentSymbols(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var path = PathOf(@params);
+        var symbols = await QueryAsync(daemon => daemon.GetDocumentSymbolsAsync(path, cancellationToken), [], cancellationToken);
+        return symbols.Select(ToDocumentSymbol).ToArray();
+    }
+
+    [JsonRpcMethod("workspace/symbol", UseSingleObjectParameterDeserialization = true)]
+    public async Task<SymbolInformation[]> WorkspaceSymbols(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var query = @params.TryGetProperty("query", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()!
+            : string.Empty;
+        var symbols = await QueryAsync(daemon => daemon.FindWorkspaceSymbolsAsync(query, cancellationToken), [], cancellationToken);
+        return symbols
+            .Select(s => new SymbolInformation(s.Name, ToLspSymbolKind(s.Kind), ToLocation(s.Range), s.ContainerName))
+            .ToArray();
+    }
+
+    [JsonRpcMethod("textDocument/prepareCallHierarchy", UseSingleObjectParameterDeserialization = true)]
+    public async Task<CallHierarchyItem[]> PrepareCallHierarchy(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var (path, line, character) = PositionOf(@params);
+        var items = await QueryAsync(daemon => daemon.PrepareCallHierarchyAsync(path, line, character, cancellationToken), [], cancellationToken);
+        return items.Select(ToCallHierarchyItem).ToArray();
+    }
+
+    [JsonRpcMethod("callHierarchy/incomingCalls", UseSingleObjectParameterDeserialization = true)]
+    public async Task<CallHierarchyIncomingCall[]> IncomingCalls(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var (path, line, character) = ItemPositionOf(@params);
+        var calls = await QueryAsync(daemon => daemon.GetIncomingCallsAsync(path, line, character, cancellationToken), [], cancellationToken);
+        return calls
+            .Select(c => new CallHierarchyIncomingCall(ToCallHierarchyItem(c.Item), c.FromRanges.Select(ToLspRange).ToList()))
+            .ToArray();
+    }
+
+    [JsonRpcMethod("callHierarchy/outgoingCalls", UseSingleObjectParameterDeserialization = true)]
+    public async Task<CallHierarchyOutgoingCall[]> OutgoingCalls(JsonElement @params, CancellationToken cancellationToken)
+    {
+        var (path, line, character) = ItemPositionOf(@params);
+        var calls = await QueryAsync(daemon => daemon.GetOutgoingCallsAsync(path, line, character, cancellationToken), [], cancellationToken);
+        return calls
+            .Select(c => new CallHierarchyOutgoingCall(ToCallHierarchyItem(c.Item), c.FromRanges.Select(ToLspRange).ToList()))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Runs one read on the daemon, in order with the document changes before it.
+    /// </summary>
+    /// <returns>The result, or <paramref name="whenNone"/> when no solution is loaded or the connection is lost.</returns>
+    private async Task<T> QueryAsync<T>(Func<IDaemonService, Task<T>> read, T whenNone, CancellationToken ct)
+    {
+        // A client can send a request right after initialized, before the queue has run the step
+        // that starts the load; the request would then see no load and answer "nothing found".
+        // Passing through the queue first lets every earlier message take effect.
+        await _queue.EnqueueAsync(() => Task.FromResult(true), ct);
+        await WaitWhileLoadingAsync(ct);
+        return await _queue.EnqueueAsync(async () =>
+            _state == SolutionState.Loaded && await CallDaemonAsync(read) is { } result ? result : whenNone, ct);
     }
 
     /// <summary>
@@ -492,6 +564,18 @@ internal sealed class LspHandlers
         return (PathOf(@params), position.GetProperty("line").GetInt32(), position.GetProperty("character").GetInt32());
     }
 
+    // A call hierarchy item comes back in callHierarchy/incomingCalls and outgoingCalls; the start of
+    // its selection range is the member's name, where the daemon finds the member again.
+    private static (string Path, int Line, int Character) ItemPositionOf(JsonElement @params)
+    {
+        var item = @params.GetProperty("item");
+        var start = item.GetProperty("selectionRange").GetProperty("start");
+        return (
+            FileUri.ToLocalPath(item.GetProperty("uri").GetString()!),
+            start.GetProperty("line").GetInt32(),
+            start.GetProperty("character").GetInt32());
+    }
+
     private static string? WorkspaceRootOf(JsonElement @params)
     {
         string? uri = null;
@@ -517,6 +601,44 @@ internal sealed class LspHandlers
 
     private static LspRange ToLspRange(EditorRange range) =>
         new(new LspPosition(range.StartLine, range.StartCharacter), new LspPosition(range.EndLine, range.EndCharacter));
+
+    private static DocumentSymbol ToDocumentSymbol(EditorSymbol symbol) =>
+        new(
+            symbol.Name,
+            symbol.Detail,
+            ToLspSymbolKind(symbol.Kind),
+            ToLspRange(symbol.Range),
+            ToLspRange(symbol.SelectionRange),
+            symbol.Children.Select(ToDocumentSymbol).ToList());
+
+    private static CallHierarchyItem ToCallHierarchyItem(EditorCallHierarchyItem item) =>
+        new(
+            item.Name,
+            ToLspSymbolKind(item.Kind),
+            item.Detail,
+            FileUri.FromLocalPath(item.SelectionRange.FilePath),
+            ToLspRange(item.Range),
+            ToLspRange(item.SelectionRange));
+
+    // LSP 3.17 SymbolKind. LSP has no delegate kind; a delegate is a type, so it shows as a class.
+    private static int ToLspSymbolKind(EditorSymbolKind kind) => kind switch
+    {
+        EditorSymbolKind.Module => 2,
+        EditorSymbolKind.Namespace => 3,
+        EditorSymbolKind.Class or EditorSymbolKind.Delegate => 5,
+        EditorSymbolKind.Method => 6,
+        EditorSymbolKind.Property => 7,
+        EditorSymbolKind.Field => 8,
+        EditorSymbolKind.Constructor => 9,
+        EditorSymbolKind.Enum => 10,
+        EditorSymbolKind.Interface => 11,
+        EditorSymbolKind.Constant => 14,
+        EditorSymbolKind.EnumMember => 22,
+        EditorSymbolKind.Struct => 23,
+        EditorSymbolKind.Event => 24,
+        EditorSymbolKind.Operator => 25,
+        _ => 5,
+    };
 
     private static LspDiagnostic ToLspDiagnostic(EditorDiagnostic diagnostic) =>
         new(

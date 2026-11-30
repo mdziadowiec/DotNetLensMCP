@@ -96,4 +96,25 @@ internal sealed class DaemonSession : IDaemonService, IDisposable
     public Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
         string filePath, int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default) =>
         _host.FindReferenceRangesAsync(this, filePath, line, character, includeDeclaration, cancellationToken);
+
+    public Task<EditorHover?> GetHoverAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.GetHoverAsync(filePath, line, character, cancellationToken), null, cancellationToken);
+
+    public Task<IReadOnlyList<EditorSymbol>> GetDocumentSymbolsAsync(string filePath, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.GetDocumentSymbolsAsync(filePath, cancellationToken), [], cancellationToken);
+
+    public Task<IReadOnlyList<EditorSymbolLocation>> FindWorkspaceSymbolsAsync(string query, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.FindWorkspaceSymbolsAsync(query, cancellationToken), [], cancellationToken);
+
+    public Task<IReadOnlyList<EditorRange>> FindImplementationRangesAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.FindImplementationRangesAsync(filePath, line, character, cancellationToken), [], cancellationToken);
+
+    public Task<IReadOnlyList<EditorCallHierarchyItem>> PrepareCallHierarchyAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.PrepareCallHierarchyAsync(filePath, line, character, cancellationToken), [], cancellationToken);
+
+    public Task<IReadOnlyList<EditorCall>> GetIncomingCallsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.GetIncomingCallSitesAsync(filePath, line, character, cancellationToken), [], cancellationToken);
+
+    public Task<IReadOnlyList<EditorCall>> GetOutgoingCallsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default) =>
+        _host.RunEditorReadAsync(this, s => s.GetOutgoingCallSitesAsync(filePath, line, character, cancellationToken), [], cancellationToken);
 }

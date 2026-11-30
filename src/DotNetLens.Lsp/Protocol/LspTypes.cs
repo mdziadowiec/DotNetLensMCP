@@ -17,8 +17,36 @@ internal sealed record SaveOptions(bool IncludeText);
 
 internal sealed record TextDocumentSyncOptions(bool OpenClose, int Change, SaveOptions Save);
 
-internal sealed record ServerCapabilities(TextDocumentSyncOptions TextDocumentSync, bool DefinitionProvider, bool ReferencesProvider);
+internal sealed record ServerCapabilities(
+    TextDocumentSyncOptions TextDocumentSync,
+    bool DefinitionProvider,
+    bool ReferencesProvider,
+    bool HoverProvider,
+    bool DocumentSymbolProvider,
+    bool WorkspaceSymbolProvider,
+    bool ImplementationProvider,
+    bool CallHierarchyProvider);
 
 internal sealed record ServerInfo(string Name, string Version);
 
 internal sealed record InitializeResult(ServerCapabilities Capabilities, ServerInfo ServerInfo);
+
+internal sealed record MarkupContent(string Kind, string Value);
+
+internal sealed record LspHover(MarkupContent Contents, LspRange Range);
+
+internal sealed record DocumentSymbol(
+    string Name,
+    string? Detail,
+    int Kind,
+    LspRange Range,
+    LspRange SelectionRange,
+    IReadOnlyList<DocumentSymbol> Children);
+
+internal sealed record SymbolInformation(string Name, int Kind, LspLocation Location, string? ContainerName);
+
+internal sealed record CallHierarchyItem(string Name, int Kind, string? Detail, string Uri, LspRange Range, LspRange SelectionRange);
+
+internal sealed record CallHierarchyIncomingCall(CallHierarchyItem From, IReadOnlyList<LspRange> FromRanges);
+
+internal sealed record CallHierarchyOutgoingCall(CallHierarchyItem To, IReadOnlyList<LspRange> FromRanges);

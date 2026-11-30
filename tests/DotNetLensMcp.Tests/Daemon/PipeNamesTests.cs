@@ -34,6 +34,6 @@ public class PipeNamesTests
     public void PipeNames_HaveExpectedShape()
     {
         PipeNames.For(Path.GetFullPath("A.sln"))
-            .Should().MatchRegex(@"^dotnet-lens-[0-9a-f]{16}-c1-v\d+\.\d+\.\d+$");
+            .Should().MatchRegex($@"^dotnet-lens-[0-9a-f]{{16}}-c{PipeNames.ContractVersion}-v\d+\.\d+\.\d+$");
     }
 }

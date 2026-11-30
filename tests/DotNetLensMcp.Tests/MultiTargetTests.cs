@@ -174,6 +174,17 @@ public class MultiTargetTests : IAsyncLifetime
         violations.Should().ContainSingle().Which["project"]!.Value<string>().Should().Be("MultiTargetLib");
     }
 
+    [Fact]
+    public async Task EditorQueries_InAMultiTargetProject_ReportEachDeclarationAndCallOnce()
+    {
+        var (line, column) = SharedPosition();
+
+        (await _service.FindWorkspaceSymbolsAsync("Shared")).Should().ContainSingle();
+        var call = (await _service.GetIncomingCallSitesAsync(SamplePath, line, column)).Should().ContainSingle().Which;
+        call.FromRanges.Should().ContainSingle();
+        (await _service.FindImplementationRangesAsync(SamplePath, line, column)).Should().ContainSingle();
+    }
+
     private static (int Line, int Column) SharedPosition()
     {
         var lines = File.ReadAllLines(SamplePath);

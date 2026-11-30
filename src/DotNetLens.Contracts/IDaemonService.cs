@@ -81,6 +81,53 @@ public interface IDaemonService
     /// </param>
     Task<IReadOnlyList<EditorRange>> FindReferenceRangesAsync(
         string filePath, int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the declaration and documentation summary of the symbol at a position, or
+    /// <see langword="null"/> when there is none.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<EditorHover?> GetHoverAsync(string filePath, int line, int character, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the namespaces, types and members declared in one document, nested as in the source.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<IReadOnlyList<EditorSymbol>> GetDocumentSymbolsAsync(string filePath, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the types and members in the solution whose names match <paramref name="query"/>.
+    /// </summary>
+    /// <param name="query">A name or part of one; matching ignores case. An empty query finds nothing.</param>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<IReadOnlyList<EditorSymbolLocation>> FindWorkspaceSymbolsAsync(string query, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the in-source implementations of the symbol at a position: the types that implement
+    /// an interface or derive from a class, and the members that implement or override a member.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<IReadOnlyList<EditorRange>> FindImplementationRangesAsync(string filePath, int line, int character, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the call hierarchy item of the method, constructor, property or event at a position,
+    /// which can be a declaration or a use; empty for any other symbol or one declared outside the solution.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<IReadOnlyList<EditorCallHierarchyItem>> PrepareCallHierarchyAsync(string filePath, int line, int character, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the in-source members that call the member at a position, with their call sites.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<IReadOnlyList<EditorCall>> GetIncomingCallsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the in-source methods, constructors, properties and events that the member at a
+    /// position calls, with the call sites in its body.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call, as for <see cref="FindDefinitionsAsync"/>.</param>
+    Task<IReadOnlyList<EditorCall>> GetOutgoingCallsAsync(string filePath, int line, int character, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

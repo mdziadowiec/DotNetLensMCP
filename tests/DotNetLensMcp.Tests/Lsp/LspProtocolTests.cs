@@ -28,6 +28,8 @@ public class LspProtocolTests
         sync.GetProperty("save").GetProperty("includeText").GetBoolean().Should().BeTrue();
         capabilities.GetProperty("definitionProvider").GetBoolean().Should().BeTrue();
         capabilities.GetProperty("referencesProvider").GetBoolean().Should().BeTrue();
+        foreach (var provider in new[] { "hoverProvider", "documentSymbolProvider", "workspaceSymbolProvider", "implementationProvider", "callHierarchyProvider" })
+            capabilities.GetProperty(provider).GetBoolean().Should().BeTrue(provider);
         capabilities.TryGetProperty("diagnosticProvider", out _).Should().BeFalse();
 
         var serverInfo = result.GetProperty("serverInfo");

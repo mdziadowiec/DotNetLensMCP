@@ -511,10 +511,7 @@ public partial class RoslynService : IDisposable
     private static int DeclarationLineCount(INamedTypeSymbol type) =>
         type.DeclaringSyntaxReferences.Sum(reference =>
         {
-            var node = reference.GetSyntax();
-            // VB.NET points at the "Class X" statement; the block around it holds the body.
-            if (node.Parent is Microsoft.CodeAnalysis.VisualBasic.Syntax.TypeBlockSyntax block && block.BlockStatement == node)
-                node = block;
+            var node = WholeDeclaration(reference.GetSyntax());
             var span = node.SyntaxTree.GetLineSpan(node.Span);
             return span.EndLinePosition.Line - span.StartLinePosition.Line + 1;
         });

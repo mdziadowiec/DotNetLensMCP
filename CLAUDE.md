@@ -83,7 +83,7 @@ What typically needs updating:
 | MCP tool dispatch    | `DotNetLens.Mcp/McpServer.cs`                 | Receives tool calls, hands them to an `IToolHost`, holds tool descriptions |
 | Tool hosts           | `DotNetLens.Mcp/DaemonToolHost.cs`, `InProcessToolHost.cs` | Run tool calls on the shared daemon (default) or in-process; no-solution calls always in-process |
 | Tool routing         | `DotNetLens.Core/Tools/McpToolCallHandler.cs` | Maps tool name and arguments to `RoslynService`; same code in-process and in the daemon |
-| LSP front-end        | `DotNetLens.Lsp/LspHandlers.cs`               | LSP document sync, publishDiagnostics, definition, references; one request queue; calls the daemon; resends open buffers on `documentsReset` |
+| LSP front-end        | `DotNetLens.Lsp/LspHandlers.cs`               | LSP document sync, publishDiagnostics, definition, references, implementation, hover, document/workspace symbols, call hierarchy; one request queue; calls the daemon; resends open buffers on `documentsReset` |
 | Front-end/daemon contract | `DotNetLens.Contracts/IDaemonService.cs`, `DaemonConnector.cs` | Typed pipe contract (generic tool call + editor calls); connect-or-start one daemon per pipe name |
 | Shared daemon        | `DotNetLens.Daemon/LocalDaemonHost.cs`, `DaemonSession.cs` | Pipe server, one FIFO queue for all clients, call cancellation (`RoslynService.CallCancellation`), per-connection overlays, idle exit, `workspaceChanged` / `documentsReset` notifications |
 | Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
