@@ -114,6 +114,7 @@ From version 1.1.0, the Roslyn workspace runs in a separate process, `DotNetLens
 - The daemon is detached, so it outlives the session that started it. It exits after 10 minutes with no connected clients. Set another timeout with `DOTNET_LENS_DAEMON_IDLE_MINUTES`, or with the daemon's `--idle-minutes` argument.
 - The pipe name is `dotnet-lens-{hash}-c{contract}-v{version}`. The hash comes from the full solution path. Because the name contains the server version, a front-end never talks to a daemon from another build. An old daemon exits after its idle timeout.
 - `DOTNET_LENS_IN_PROCESS=1` turns the daemon off for the MCP server. Every tool then runs in the MCP server process, as before 1.1.0. The LSP front-end always uses the daemon.
+- The LSP front-end writes a message log only when you ask for one, with `--log <file>` or `DOTNET_LENS_LSP_LOG=<file>`. The log records every message in both directions, including the full text of open documents. Errors always go to stderr.
 - `DOTNET_LENS_DAEMON_PATH` names the `DotNetLensDaemon.dll` to start, or its folder. By default, a front-end starts the daemon from its own folder.
 
 ### Environment
