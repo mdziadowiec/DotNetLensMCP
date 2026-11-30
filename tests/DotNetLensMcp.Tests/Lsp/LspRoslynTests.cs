@@ -288,27 +288,33 @@ public class LspRoslynTests : IClassFixture<MixedSampleServiceFixture>
         var pipeName = $"dotnet-lens-test-{Guid.NewGuid():N}";
         await using var daemon = new LocalDaemonHost(MixedSamplePaths.SolutionPath, pipeName, TimeSpan.FromMinutes(5));
         await daemon.StartAsync();
-        await using var client = LspTestClient.Start(new LspServerOptions(PipeName: pipeName));
+        var handlers = new LspHandlers(new LspServerOptions(PipeName: pipeName));
         var usageLine = LineOf("Console.WriteLine(_value)");
-
-        // Claude Code sends its first request straight after initialized, before the server's queue
-        // has run initialized. Sending both without waiting in between does the same.
-        await client.RequestAsync("initialize", new
-        {
-            processId = (int?)null,
-            rootUri = ClientStyleUri(Path.GetDirectoryName(MixedSamplePaths.SolutionPath)!),
-            capabilities = new { },
-        });
-        var initialized = client.NotifyAsync("initialized", new { });
-        var hover = await client.RequestAsync("textDocument/hover", new
+        using var hoverParams = JsonDocument.Parse(JsonSerializer.Serialize(new
         {
             textDocument = new { uri = _uri },
             position = new { line = usageLine, character = _lines[usageLine].IndexOf("_value", StringComparison.Ordinal) },
-        });
-        await initialized;
+        }));
+        using var empty = JsonDocument.Parse("{}");
 
-        client.Server.SolutionLoaded.IsCompleted.Should().BeTrue("the request waited for the load");
-        hover.ValueKind.Should().Be(JsonValueKind.Object, "after the load, the symbol is found, not reported as missing");
+        try
+        {
+            // Claude Code sends its first request straight after initialized; with the probe
+            // (tools/lsp-probe) such a hover once answered null before the load had started. Calling
+            // the handlers directly opens the same window, but whether the queue runs the
+            // initialized step first is up to the thread pool, so without the fix this test fails
+            // only sometimes. It checks that a request made then still waits for the load.
+            var initialized = handlers.Initialized(empty.RootElement);
+            var hover = await handlers.Hover(hoverParams.RootElement, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60));
+            await initialized;
+
+            hover.Should().NotBeNull("the request waits for the load, then finds the symbol");
+            hover!.Contents.Value.Should().Contain("_value As Integer");
+        }
+        finally
+        {
+            handlers.Stop();
+        }
     }
 
     [Fact]
