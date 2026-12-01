@@ -157,6 +157,15 @@ The daemon never writes to stdout. It logs its start, solution loads, client con
 - **Write tools that do not update the workspace.** `format_document_batch`, `organize_usings_batch`, `add_null_checks` and `generate_equality_members` with `preview: false` write the files to disk but do not change the workspace, as before 1.1.0. Other tools, and the LSP front-end, see the old text until you run `roslyn_sync_documents`, and the LSP front-end does not publish new diagnostics for those files.
 - **Closed editor sessions.** When an LSP session ends, the daemon reads each file whose unsaved text that session sent from disk again.
 
+### Behaviour changes in 1.2.1
+
+- **Rename writes its own files.** `rename_symbol` with `preview: false` writes each changed file once, in that file's encoding: a byte order mark stays, a file without one gets none, and a Windows-1252 file stays Windows-1252. It no longer goes through `Workspace.TryApplyChanges`, which refused every rename after the first one in a daemon's lifetime and, after a `sync_documents` call, wrote files that the rename did not change.
+- **Rename refuses out-of-date files.** If a file that the rename would change differs on disk from the server's text, the rename writes nothing and returns `INVALID_OPERATION` with the files to pass to `sync_documents`. This also covers a file whose unsaved editor text the LSP front-end sent.
+- **Sync reports real changes.** `sync_documents` updates a document only when its text or encoding differs from the file, so a sync without arguments of an unchanged solution reports 0 updated files and keeps the cached compilations. It reads files with the same encoding detection as the load: before, it read every file as UTF-8. The reply lists at most 50 paths per kind (`filesListTruncated`); the counts stay exact.
+- **Other write tools keep the encoding.** `apply_code_fix`, `apply_code_action_by_title`, `add_null_checks`, `generate_equality_members`, `format_document_batch` and `organize_usings_batch` write each file in its own encoding. Before, they wrote UTF-8 without a byte order mark.
+- **Server instructions.** The MCP `initialize` reply includes `instructions` on when to use the tools, which Claude Code adds to the model's system prompt, so the [CLAUDE.md tip](#claudemd-tip) is optional.
+- **Unbuilt solutions.** The load result and `roslyn_health_check` report `projectsWithoutBuildOutput`. When it is above 0, `find_implementations`, `find_references`, `find_callers` and `get_derived_types` add a `warning` to a result that found nothing. Code that the build generates, such as the classes of XAML files, is missing in an unbuilt solution, so such a result may be incomplete.
+
 ### Stopping daemons
 
 A running daemon locks the files in the folder it started from. Stop it before you replace or delete that folder, for example a `publish/` folder. Daemons are `dotnet.exe` processes whose command line contains `DotNetLensDaemon`:
@@ -195,7 +204,7 @@ The command line also shows the solution (`--solution`) and the pipe (`--pipe`) 
 
 ### CLAUDE.md tip
 
-Add to your project's `CLAUDE.md` to steer Claude toward the semantic tools:
+The server's `initialize` reply already tells Claude when to use the tools. For stronger steering, add this to your project's `CLAUDE.md`:
 
 ```
 For .NET code analysis (C# and VB.NET), prefer DotNetLensMcp tools over native tools:

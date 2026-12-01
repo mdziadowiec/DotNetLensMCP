@@ -156,7 +156,7 @@ public partial class RoslynService
         // Apply the change
         var sourceText = await document.GetTextAsync();
         var newText = sourceText.Replace(new TextSpan(insertPosition, 0), equalsCode.ToString());
-        await File.WriteAllTextAsync(filePath, newText.ToString());
+        await WriteSourceTextAsync(filePath, newText, sourceText.Encoding);
 
         // Clear cache
         _documentCache.Clear();

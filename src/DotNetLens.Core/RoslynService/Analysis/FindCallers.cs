@@ -94,7 +94,8 @@ public partial class RoslynService
                 symbolName = symbol.Name,
                 symbolKind = symbol.Kind.ToString(),
                 symbolSignature = symbol.ToDisplayString(),
-                callers = callerList
+                callers = callerList,
+                warning = EmptyResultWarning(totalCallers)
             },
             suggestedNextTools: new[]
             {

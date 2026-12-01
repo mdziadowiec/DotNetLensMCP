@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetLensMcp;
 
@@ -60,7 +61,8 @@ public partial class RoslynService
                     // Write to disk if not preview
                     if (!preview)
                     {
-                        await File.WriteAllTextAsync(document.FilePath, formattedText);
+                        var documentText = await document.GetTextAsync();
+                        await WriteSourceTextAsync(document.FilePath, SourceText.From(formattedText), documentText.Encoding);
                     }
                 }
                 catch (Exception ex)

@@ -148,7 +148,7 @@ public partial class RoslynService
                 // Write to disk if not preview
                 if (!preview && addedDoc.FilePath != null)
                 {
-                    await File.WriteAllTextAsync(addedDoc.FilePath, text.ToString());
+                    await WriteSourceTextAsync(addedDoc.FilePath, text);
                 }
             }
 
@@ -184,7 +184,7 @@ public partial class RoslynService
                 // Write to disk if not preview
                 if (!preview && newDoc.FilePath != null)
                 {
-                    await File.WriteAllTextAsync(newDoc.FilePath, newText.ToString());
+                    await WriteSourceTextAsync(newDoc.FilePath, newText, oldText.Encoding);
                 }
             }
 

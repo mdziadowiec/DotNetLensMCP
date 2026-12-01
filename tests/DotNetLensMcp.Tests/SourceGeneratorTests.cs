@@ -154,7 +154,7 @@ public class SourceGeneratorTests : RoslynServiceTestBase
     }
 
     [Fact]
-    public async Task CompilationCache_InvalidatedAfterSyncDocuments()
+    public async Task CompilationCache_KeptAfterSyncOfUnchangedFile()
     {
         var projectId = GetTestProject().Id;
         _ = await Service.GetProjectCompilationAsync(GetTestProject());
@@ -162,12 +162,13 @@ public class SourceGeneratorTests : RoslynServiceTestBase
         Service._compilationCache.ContainsKey(projectId)
             .Should().BeTrue("compilation should have been cached");
 
-        // Use Write tool semantics: sync_documents with a real file triggers cache clear.
+        // The file on disk is the same as the server's text, so nothing changes and the cache stays.
+        // WorkspaceWriteTests checks that a sync with a changed file clears it.
         var consumerPath = GetConsumerFilePath();
         await Service.SyncDocumentsAsync(new List<string> { consumerPath });
 
         Service._compilationCache.ContainsKey(projectId)
-            .Should().BeFalse("cache should be cleared after sync_documents when changes applied");
+            .Should().BeTrue("a sync that changes nothing keeps the cached compilations");
     }
 
     [Fact]

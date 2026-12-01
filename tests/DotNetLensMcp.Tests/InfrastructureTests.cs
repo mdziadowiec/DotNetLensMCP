@@ -189,20 +189,16 @@ public class InfrastructureTests : RoslynServiceTestBase
     }
 
     [Fact]
-    public async Task SyncDocuments_WithSpecificFile_SyncsOnlyThatFile()
+    public async Task SyncDocuments_WithUnchangedFile_UpdatesNothing()
     {
-        // Act - sync a specific file
+        // Act - sync a specific file whose text on disk is the server's text
         var result = await Service.SyncDocumentsAsync(new List<string> { "src/DotNetLens.Core/RoslynService.cs" });
 
         // Assert
         AssertSuccess(result);
         var data = GetData(result);
-        // File exists, should be in updated list
-        var updatedFiles = data["updatedFiles"] as JArray;
-        updatedFiles.Should().NotBeNull();
-
-        // Should have synced exactly 1 file
-        data["totalSynced"]!.Value<int>().Should().Be(1);
+        (data["updatedFiles"] as JArray).Should().BeEmpty();
+        data["totalSynced"]!.Value<int>().Should().Be(0);
     }
 
     [Fact]

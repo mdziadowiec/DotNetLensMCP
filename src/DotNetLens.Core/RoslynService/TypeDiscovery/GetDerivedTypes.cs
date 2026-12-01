@@ -56,7 +56,8 @@ public partial class RoslynService
                 baseType = baseType.ToDisplayString(),
                 includeTransitive,
                 totalDerived = totalCount,
-                derivedTypes = results
+                derivedTypes = results,
+                warning = EmptyResultWarning(totalCount)
             },
             suggestedNextTools: new[]
             {

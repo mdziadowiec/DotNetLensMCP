@@ -41,6 +41,7 @@ WHEN TO CALL:
 - NOT needed after using DotNetLensMcp refactoring tools (they auto-update)
 
 HANDLES: Modified files (updates content), new files (adds to solution), deleted files (removes from solution).
+Only files whose text changed count as updated; the reply lists at most 50 paths per kind, with exact counts.
 Much faster than load_solution - only updates documents, doesn't re-parse projects.",
                 InputSchema = new
                 {
@@ -355,7 +356,7 @@ OUTPUT: List of unused symbols with location, kind, and accessibility. Default l
             },
             new() {
                 Name = "roslyn_rename_symbol",
-                Description = "Safely rename a symbol (type, method, property, etc.) across the entire solution. Uses Roslyn's semantic analysis to ensure all references are updated. SUPPORTS PREVIEW MODE - always preview first! IMPORTANT: Uses ZERO-BASED coordinates. Default shows first 20 files with summary verbosity.",
+                Description = "Safely rename a symbol (type, method, property, etc.) across the entire solution. Uses Roslyn's semantic analysis to ensure all references are updated. SUPPORTS PREVIEW MODE - always preview first! IMPORTANT: Uses ZERO-BASED coordinates. Default shows first 20 files with summary verbosity. Applying writes only the changed files, each in its own encoding; it writes nothing if one of them changed on disk since the server read it (call sync_documents with the listed files, then retry).",
                 InputSchema = new
                 {
                     type = "object",

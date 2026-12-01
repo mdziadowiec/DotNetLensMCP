@@ -87,7 +87,7 @@ What typically needs updating:
 | Front-end/daemon contract | `DotNetLens.Contracts/IDaemonService.cs`, `DaemonConnector.cs` | Typed pipe contract (generic tool call + editor calls); connect-or-start one daemon per pipe name |
 | Shared daemon        | `DotNetLens.Daemon/LocalDaemonHost.cs`, `DaemonSession.cs` | Pipe server, one FIFO queue for all clients, call cancellation (`RoslynService.CallCancellation`), per-connection overlays, idle exit, `workspaceChanged` / `documentsReset` notifications |
 | Roslyn service       | `DotNetLens.Core/RoslynService.cs`            | All Roslyn/Workspace logic; symbol queries, diagnostics, refactoring |
-| Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.slnx`/`.csproj`; no file watcher: `sync_documents` reads changed files again |
+| Workspace management | `DotNetLens.Core/RoslynService.cs`            | Loads `.sln`/`.slnx`/`.csproj`; no file watcher: `sync_documents` reads changed files again. `_solution` is the server's view of the files; `_workspace.CurrentSolution` is only the load result. Tools that write files use `WriteSourceTextAsync` (keeps each file's encoding) and never `Workspace.TryApplyChanges`, which compares against the stale workspace copy |
 
 ---
 

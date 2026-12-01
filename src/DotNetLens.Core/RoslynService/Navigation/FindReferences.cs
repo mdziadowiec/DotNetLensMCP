@@ -76,7 +76,8 @@ public partial class RoslynService
                 symbolName = symbol.Name,
                 symbolKind = symbol.Kind.ToString(),
                 totalReferences,
-                references = referenceList
+                references = referenceList,
+                warning = EmptyResultWarning(totalReferences)
             },
             suggestedNextTools: new[]
             {

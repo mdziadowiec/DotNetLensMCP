@@ -87,7 +87,8 @@ public partial class RoslynService
             {
                 baseType = typeSymbol.ToDisplayString(),
                 totalImplementations,
-                implementations = implementationList
+                implementations = implementationList,
+                warning = EmptyResultWarning(totalImplementations)
             },
             suggestedNextTools: new[]
             {

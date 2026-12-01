@@ -21,6 +21,7 @@ public partial class RoslynService : IDisposable
 
     private DateTime? _solutionLoadedAt;
     private IReadOnlyList<AnalyzerNeedingNewerCompiler> _analyzersNeedingNewerCompiler = [];
+    private int _projectsWithoutBuildOutput;
 
     private static readonly CSharpSyntaxStrategy _csSyntax = new();
     private static readonly VbNetSyntaxStrategy  _vbSyntax = new();
@@ -651,6 +652,10 @@ public partial class RoslynService : IDisposable
         foreach (var analyzer in _analyzersNeedingNewerCompiler)
             Console.Error.WriteLine($"[Warning] {analyzer.Assembly} needs Roslyn {analyzer.RequiredCompilerVersion}; this server runs {ServerCompilerVersion}. Its source generators do not run.");
 
+        _projectsWithoutBuildOutput = _solution.Projects.Count(p => p.OutputFilePath != null && !File.Exists(p.OutputFilePath));
+        if (_projectsWithoutBuildOutput > 0)
+            Console.Error.WriteLine($"[Warning] {_projectsWithoutBuildOutput} of {projectCount} projects have no build output; searches that find nothing may be incomplete.");
+
         return CreateSuccessResponse(
             data: new
             {
@@ -658,7 +663,8 @@ public partial class RoslynService : IDisposable
                 projectCount,
                 documentCount,
                 unresolvedAnalyzerReferencesStripped = strippedCount,
-                analyzersNeedingNewerCompiler = DescribeAnalyzersNeedingNewerCompiler()
+                analyzersNeedingNewerCompiler = DescribeAnalyzersNeedingNewerCompiler(),
+                projectsWithoutBuildOutput = _projectsWithoutBuildOutput
             },
             suggestedNextTools: new[]
             {
@@ -740,6 +746,20 @@ public partial class RoslynService : IDisposable
 
         return null;
     }
+
+    /// <summary>
+    /// A warning for a search across projects that found nothing, when some projects have no build
+    /// output; <see langword="null"/> otherwise.
+    /// </summary>
+    /// <remarks>
+    /// In a solution that has not been built, code that the build generates, such as the classes
+    /// of XAML files, is missing, and code that uses it does not resolve. On a large unbuilt
+    /// solution, find_implementations reported no implementations of an interface that has seven.
+    /// </remarks>
+    private string? EmptyResultWarning(int resultCount) =>
+        resultCount == 0 && _projectsWithoutBuildOutput > 0
+            ? $"{_projectsWithoutBuildOutput} of {_solution?.ProjectIds.Count} projects have no build output, so code generated during the build is missing and this result may be incomplete. Confirm it with a text search."
+            : null;
 
     /// <summary>
     /// The analyzers found by <see cref="FindAnalyzersNeedingNewerCompiler"/>, for a tool response;
@@ -853,12 +873,15 @@ public partial class RoslynService : IDisposable
 
                 if (fileExists && docExists)
                 {
-                    // Update existing document(s). The same file may back several documents
-                    // when linked across projects — update the text in all of them so every
-                    // compilation reflects the change on disk.
-                    var newText = await File.ReadAllTextAsync(fullPath);
-                    var sourceText = SourceText.From(newText, Encoding.UTF8);
-                    foreach (var existingDoc in existingDocs!)
+                    // Update existing document(s) whose text or encoding differs from the file.
+                    // The same file may back several documents when linked across projects —
+                    // update the text in all of them so every compilation reflects the change on disk.
+                    var oldText = await existingDocs![0].GetTextAsync();
+                    var sourceText = await ReadSourceTextAsync(fullPath, oldText.ChecksumAlgorithm);
+                    if (sourceText.ContentEquals(oldText) && SameEncoding(sourceText, oldText))
+                        continue;
+
+                    foreach (var existingDoc in existingDocs)
                     {
                         _solution = _solution.WithDocumentText(existingDoc.Id, sourceText);
                     }
@@ -870,8 +893,7 @@ public partial class RoslynService : IDisposable
                     var project = FindProjectForFile(fullPath);
                     if (project != null)
                     {
-                        var newText = await File.ReadAllTextAsync(fullPath);
-                        var sourceText = SourceText.From(newText, Encoding.UTF8);
+                        var sourceText = await ReadSourceTextAsync(fullPath, SourceHashAlgorithm.Sha256);
                         var docId = DocumentId.CreateNewId(project.Id);
                         var fileName = Path.GetFileName(fullPath);
 
@@ -913,13 +935,15 @@ public partial class RoslynService : IDisposable
             }
         }
 
-        // Clear caches after sync (no need to call TryApplyChanges - we're syncing FROM disk, not TO disk)
         if (updated.Count > 0 || added.Count > 0 || removed.Count > 0)
         {
             _documentCache.Clear();
             _compilationCache.Clear();
         }
 
+        // A sync of every document of a large solution can change thousands of files, which would
+        // be a reply too large for the client to accept. The counts stay exact.
+        const int maxListedFiles = 50;
         return CreateSuccessResponse(
             data: new
             {
@@ -927,10 +951,11 @@ public partial class RoslynService : IDisposable
                 added = added.Count,
                 removed = removed.Count,
                 totalSynced = updated.Count + added.Count + removed.Count,
-                updatedFiles = updated,
-                addedFiles = added,
-                removedFiles = removed,
-                errors = errors.Count > 0 ? errors : null
+                updatedFiles = updated.Take(maxListedFiles),
+                addedFiles = added.Take(maxListedFiles),
+                removedFiles = removed.Take(maxListedFiles),
+                filesListTruncated = updated.Count > maxListedFiles || added.Count > maxListedFiles || removed.Count > maxListedFiles ? true : (bool?)null,
+                errors = errors.Count > 0 ? errors.Take(maxListedFiles) : null
             },
             suggestedNextTools: new[]
             {
@@ -1003,6 +1028,7 @@ public partial class RoslynService : IDisposable
                 path = _solution.FilePath,
                 projects = projectCount,
                 documents = documentCount,
+                projectsWithoutBuildOutput = _projectsWithoutBuildOutput,
                 loadedAt = _solutionLoadedAt?.ToString("yyyy-MM-ddTHH:mm:ssZ")
             },
             workspace = new
@@ -1173,6 +1199,52 @@ public partial class RoslynService : IDisposable
         _documentCache.Clear();
         _compilationCache.Clear();
     }
+
+    /// <summary>
+    /// Reads a source file the way the workspace loaded it: a byte order mark sets the encoding,
+    /// otherwise the text is read as UTF-8 if it is valid UTF-8, and in the system code page if not.
+    /// </summary>
+    /// <param name="path">The file to read.</param>
+    /// <param name="checksumAlgorithm">The checksum algorithm of the document the text replaces.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The text, with the encoding it was read in.</returns>
+    private static async Task<SourceText> ReadSourceTextAsync(string path, SourceHashAlgorithm checksumAlgorithm, CancellationToken ct = default)
+    {
+        var loader = new FileTextLoader(path, defaultEncoding: null);
+        var textAndVersion = await loader.LoadTextAndVersionAsync(new LoadTextOptions(checksumAlgorithm), ct);
+        return textAndVersion.Text;
+    }
+
+    /// <summary>
+    /// Writes a source text to a file in the file's own encoding, so the file keeps its byte order
+    /// mark, or its lack of one, and its code page.
+    /// </summary>
+    /// <param name="path">The file to write.</param>
+    /// <param name="text">The text to write.</param>
+    /// <param name="encoding">
+    /// The encoding of the file as read from disk, or of the text it replaces. When <see langword="null"/>,
+    /// the encoding of <paramref name="text"/>, and UTF-8 without a byte order mark if it has none.
+    /// </param>
+    /// <param name="ct">Cancels the write.</param>
+    private static async Task WriteSourceTextAsync(string path, SourceText text, Encoding? encoding = null, CancellationToken ct = default)
+    {
+        encoding ??= text.Encoding ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 4096, useAsync: true);
+        await using var writer = new StreamWriter(stream, encoding);
+        text.Write(writer, ct);
+    }
+
+    /// <summary>
+    /// Whether two texts would be written to the same bytes: same code page, and both with or
+    /// both without a byte order mark.
+    /// </summary>
+    private static bool SameEncoding(SourceText first, SourceText second) =>
+        (first.Encoding, second.Encoding) switch
+        {
+            (null, null) => true,
+            ({ } a, { } b) => a.CodePage == b.CodePage && a.GetPreamble().Length == b.GetPreamble().Length,
+            _ => false
+        };
 
     private static bool IsVbFilePath(string? filePath) =>
         filePath?.EndsWith(".vb", StringComparison.OrdinalIgnoreCase) ?? false;

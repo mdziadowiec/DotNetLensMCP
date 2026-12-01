@@ -68,6 +68,19 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task HandleRequest_Initialize_SendsInstructionsThatNameTheTools()
+    {
+        var request = """{"jsonrpc":"2.0","id":1,"method":"initialize"}""";
+        var response = ParseResponse(await _server.HandleRequestAsync(request));
+
+        var instructions = response["result"]!.AsObject()["instructions"]!.GetValue<string>();
+        var toolNames = ToolCatalog.GetTools().Select(tool => tool.Name).ToHashSet();
+        foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(instructions, @"roslyn_[a-z_]+"))
+            toolNames.Should().Contain(match.Value, "the instructions must name tools that exist");
+        instructions.Length.Should().BeLessThan(1000, "clients add the instructions to every session's prompt");
+    }
+
+    [Fact]
     public async Task HandleRequest_ToolsList_ReturnsTools()
     {
         var request = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";

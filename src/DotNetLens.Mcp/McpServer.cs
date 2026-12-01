@@ -10,6 +10,20 @@ public class McpServer : IDisposable
     private const string ProtocolVersion = "2024-11-05";
     private static readonly string ServerVersion = typeof(McpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
+    /// <summary>
+    /// How to use the server, sent in the <c>initialize</c> reply. Clients such as Claude Code add it
+    /// to the model's system prompt in every session, so it stays short. Without it, an evaluation
+    /// on a large solution found the tools used in about half of the sessions that would gain from them.
+    /// </summary>
+    internal const string ServerInstructions =
+        "DotNetLens answers questions about C# and VB.NET code with the Roslyn compiler. " +
+        "To find the callers, references or implementations of a symbol, a type's hierarchy, or to rename a symbol across files, " +
+        "prefer its roslyn_* tools over text search: they tell apart symbols that share a name and cover both languages. " +
+        "Start with roslyn_health_check, and call roslyn_load_solution if the status is not Ready. " +
+        "Lines and columns are zero-based; roslyn_search_symbols gives the position of a symbol you know by name. " +
+        "After you change files with other tools, call roslyn_sync_documents with their paths before the next query. " +
+        "Run roslyn_rename_symbol with preview=true first, then with preview=false to write the files.";
+
     private static readonly string[] LogLevels = { "Debug", "Information", "Warning", "Error" };
 
     private readonly IToolHost _host;
@@ -288,7 +302,8 @@ public class McpServer : IDisposable
             {
                 name = "DotNetLensMcp",
                 version = ServerVersion
-            }
+            },
+            instructions = ServerInstructions
         });
         return Task.FromResult((object)response);
     }

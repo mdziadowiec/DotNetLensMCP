@@ -87,9 +87,13 @@ public partial class RoslynService
         var seenFiles = new HashSet<string>(PathComparison == StringComparison.OrdinalIgnoreCase
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal);
+        var fileWrites = new List<FileWrite>();
+        var addsOrRemovesDocuments = false;
 
         foreach (var projectChanges in solutionChanges.GetProjectChanges())
         {
+            addsOrRemovesDocuments |= projectChanges.GetAddedDocuments().Any() || projectChanges.GetRemovedDocuments().Any();
+
             foreach (var changedDocumentId in projectChanges.GetChangedDocuments())
             {
 
@@ -105,6 +109,8 @@ public partial class RoslynService
 
                 var oldText = await oldDocument.GetTextAsync();
                 var newText = await newDocument.GetTextAsync();
+                if (oldDocument.FilePath != null)
+                    fileWrites.Add(new FileWrite(oldDocument.FilePath, oldText, newText));
 
                 // Diff the documents: the new text is not derived from the old one, so diffing the texts gives one change for the whole file.
                 var textChanges = (await newDocument.GetTextChangesAsync(oldDocument)).ToList();
@@ -211,36 +217,91 @@ public partial class RoslynService
             );
         }
 
-        // Write changes to disk
-        var workspace = _workspace!;
-        if (workspace.TryApplyChanges(newSolution))
+        // The rename only edits documents; adding or removing files is not something it can write.
+        if (addsOrRemovesDocuments)
         {
-            _solution = newSolution;
-            ClearWorkspaceCaches();
-
-            return CreateSuccessResponse(
-                data: new
-                {
-                    symbolName = symbol.Name,
-                    symbolKind = symbol.Kind.ToString(),
-                    newName,
-                    changes,
-                    preview = false,
-                    applied = true
-                },
-                suggestedNextTools: new[] { "get_diagnostics to verify no issues after rename" },
-                totalCount: totalFiles,
-                returnedCount: filesShown
+            return CreateErrorResponse(
+                ErrorCodes.InvalidOperation,
+                "The rename would add or remove files, which rename_symbol does not apply",
+                hint: "Run it with preview=true to see the edits, and make them with your own edit tools.",
+                context: new { symbolName = symbol.Name, newName }
             );
         }
-        else
+
+        // The server's text of a file is out of date when the file changed on disk since the
+        // server read it, or holds an editor's unsaved buffer. Writing the rename would then
+        // overwrite those changes, so nothing is written.
+        var staleFiles = new List<string>();
+        var diskEncodings = new Dictionary<string, System.Text.Encoding?>();
+        foreach (var write in fileWrites)
+        {
+            var onDisk = File.Exists(write.Path) ? await ReadSourceTextAsync(write.Path, write.OldText.ChecksumAlgorithm) : null;
+            if (onDisk == null || !onDisk.ContentEquals(write.OldText))
+                staleFiles.Add(write.Path);
+            else
+                diskEncodings[write.Path] = onDisk.Encoding;
+        }
+
+        if (staleFiles.Count > 0)
+        {
+            return CreateErrorResponse(
+                ErrorCodes.InvalidOperation,
+                $"{staleFiles.Count} file(s) changed on disk since the server last read them; nothing was written",
+                hint: "Call sync_documents with these filePaths, then run rename_symbol again. If a file is open with unsaved changes in an editor, save it first.",
+                context: new { symbolName = symbol.Name, newName, staleFiles = staleFiles.Take(50).Select(FormatPath) }
+            );
+        }
+
+        // Write each changed file once, in the encoding just read from disk: the server's text can be
+        // an editor's buffer, whose encoding says nothing about the file. The workspace is not involved:
+        // _solution is the server's view of the files, and Workspace.TryApplyChanges would compare
+        // against the workspace's older copy and refuse, or write files that only differ there.
+        var written = new List<string>();
+        var failed = new List<object>();
+        _solution = newSolution;
+        foreach (var write in fileWrites)
+        {
+            try
+            {
+                await WriteSourceTextAsync(write.Path, write.NewText, diskEncodings[write.Path] ?? write.OldText.Encoding);
+                written.Add(FormatPath(write.Path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed.Add(new { path = FormatPath(write.Path), error = ex.Message });
+                foreach (var documentId in _solution.GetDocumentIdsWithFilePath(write.Path))
+                    _solution = _solution.WithDocumentText(documentId, write.OldText);
+            }
+        }
+
+        ClearWorkspaceCaches();
+
+        if (failed.Count > 0)
         {
             return CreateErrorResponse(
                 ErrorCodes.AnalysisFailed,
-                "Failed to apply changes",
-                hint: "Workspace.TryApplyChanges returned false. Changes may conflict with current workspace state.",
-                context: new { symbolName = symbol.Name, newName, totalFiles, totalChanges }
+                $"The rename was written to {written.Count} of {fileWrites.Count} files",
+                hint: "The files that failed keep the old name, so the code does not compile until they are renamed too. Make the rename in those files with your own edit tools, then call sync_documents with their paths.",
+                context: new { symbolName = symbol.Name, newName, failed, written = written.Take(50) }
             );
         }
+
+        return CreateSuccessResponse(
+            data: new
+            {
+                symbolName = symbol.Name,
+                symbolKind = symbol.Kind.ToString(),
+                newName,
+                changes,
+                preview = false,
+                applied = true
+            },
+            suggestedNextTools: new[] { "get_diagnostics to verify no issues after rename" },
+            totalCount: totalFiles,
+            returnedCount: filesShown
+        );
     }
+
+    /// <summary>A file that a rename changes: its path, the server's text of it, and the renamed text.</summary>
+    private sealed record FileWrite(string Path, Microsoft.CodeAnalysis.Text.SourceText OldText, Microsoft.CodeAnalysis.Text.SourceText NewText);
 }

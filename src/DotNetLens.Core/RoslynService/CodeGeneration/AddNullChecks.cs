@@ -145,7 +145,7 @@ public partial class RoslynService
         }
 
         // Apply the change
-        await File.WriteAllTextAsync(filePath, newText.ToString());
+        await WriteSourceTextAsync(filePath, newText, sourceText.Encoding);
 
         // Reload solution to pick up changes
         ClearWorkspaceCaches();
